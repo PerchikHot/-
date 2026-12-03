@@ -5,6 +5,8 @@ Build: GitHub Actions → Android APK → artifact NovaGame-debug-apk.
 The user's image archive is not committed to this public repository. Only import images for which distribution is authorized.
 
 
+Android: under the mode selector, «Три в ряд: миссии» has three color-collection challenges with separate saved unlocks. Existing Endless and Arcade modes keep their settings and scores.
+
 ## Windows preview
 
 GitHub Actions → **Nova Windows EXE** → artifact `NovaGame-Windows-preview`.

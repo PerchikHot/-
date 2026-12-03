@@ -29,7 +29,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ImageLibrary.installBundled(this)
         score = getPreferences(MODE_PRIVATE).getInt("score",0)
-        if (ImageLibrary.imported(this).isEmpty() && (1..2).all { getSharedPreferences("folders",MODE_PRIVATE).getString("folder_$it",null)==null }) {
+        if (intent.getStringExtra("mode") != "match3_missions" &&
+            ImageLibrary.imported(this).isEmpty() && (1..2).all { getSharedPreferences("folders",MODE_PRIVATE).getString("folder_$it",null)==null }) {
             startActivity(android.content.Intent(this,FolderSettingsActivity::class.java))
         }
         when(intent.getStringExtra("mode")) {
@@ -43,6 +44,7 @@ class MainActivity : Activity() {
                   catch (_: java.time.DateTimeException) { memory() }
             }
             "match3" -> match3()
+            "match3_missions" -> match3MissionMenu()
             "differences" -> differences()
             "reveal" -> reveal()
             else -> home()
@@ -857,6 +859,128 @@ class MainActivity : Activity() {
             },2400)
         }
     }
+    private val missionIcons = listOf("💎","🔮","💠","🌟","❤️")
+    private val missionNames = listOf("алмаз", "сфера", "кристалл", "звезда", "сердце")
+    private val missionColors = listOf(0xFF2852A0, 0xFF6B36A8, 0xFF1F6B81, 0xFF8E5A22, 0xFF96345D)
+
+    private fun missionProgress() = getSharedPreferences("match3_missions_v1", MODE_PRIVATE)
+
+    private fun match3MissionMenu() {
+        screen("Три в ряд: миссии")
+        val levels = Match3Missions.levels
+        val completed = missionProgress().getInt("completed", 0).coerceIn(0, levels.size)
+        label("Пройдено: $completed из ${levels.size}. Собирай камни указанных видов, пока не закончились ходы.",15)
+        levels.forEachIndexed { i, level ->
+            val goals = level.goals.entries.joinToString("   ") { (stone, amount) -> "${missionIcons[stone]} ×$amount" }
+            val state = when { i < completed -> "✓"; i == completed -> "▶"; else -> "🔒" }
+            root.addView(button("$state  ${i+1}. ${level.title}\n$goals • ${level.moves} ходов") {
+                match3Mission(i)
+            }.apply { isEnabled = i <= completed; alpha = if (isEnabled) 1f else .58f })
+        }
+        add("← К РЕЖИМАМ") { finish() }
+    }
+
+    private fun match3Mission(index: Int) {
+        val level = Match3Missions.levels[index]
+        val game = Match3Missions.Game(level)
+        screen("${index+1}. ${level.title}")
+        val goal = TextView(this).apply {
+            textSize = 17f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(goal)
+        val note = TextView(this).apply {
+            textSize = 14f; setTextColor(Color.rgb(190,213,255)); gravity = Gravity.CENTER
+            minimumHeight = dp(44)
+        }
+        root.addView(note)
+        val cellCount = Match3Missions.SIDE
+        val widthDp = (resources.displayMetrics.widthPixels / resources.displayMetrics.density).toInt()
+        val boardSize = dp((widthDp-32).coerceIn(0, 360))
+        val grid = GridLayout(this).apply { rowCount = cellCount; columnCount = cellCount }
+        root.addView(grid, LinearLayout.LayoutParams(boardSize,boardSize).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+        })
+        var selected: Int? = null
+        var hinted: Pair<Int,Int>? = null
+        val cells = List(cellCount*cellCount) { i ->
+            Button(this).apply {
+                minWidth = 0; minHeight = 0; minimumWidth = 0; minimumHeight = 0
+                setPadding(0,0,0,0); textSize = 19f; setTextColor(Color.WHITE)
+                grid.addView(this, GridLayout.LayoutParams(
+                    GridLayout.spec(i/cellCount,1f), GridLayout.spec(i%cellCount,1f)
+                ).apply { width=0; height=0; setMargins(dp(2),dp(2),dp(2),dp(2)) })
+            }
+        }
+        val hint = button("💡 ПОКАЗАТЬ КОМБИНАЦИЮ") {}
+        val next = button("▶ СЛЕДУЮЩАЯ МИССИЯ") { match3Mission(index+1) }.apply {
+            visibility = View.GONE
+        }
+        fun render(message: String) {
+            val collection = game.collected
+            val goals = level.goals.entries.joinToString("   ") { (stone, amount) ->
+                "${missionIcons[stone]} ${minOf(collection[stone],amount)}/$amount"
+            }
+            goal.text = "$goals\nХодов осталось: ${game.movesLeft}"
+            note.text = message
+            val active = game.outcome == Match3Missions.Outcome.PLAYING
+            hint.isEnabled = active
+            val board = game.board
+            cells.forEachIndexed { i, cell ->
+                val tile = board[i]
+                val highlighted = selected == i || hinted?.let { i == it.first || i == it.second } == true
+                cell.text = missionIcons[tile]
+                cell.contentDescription = "${missionNames[tile]}, ряд ${i/cellCount+1}, столбец ${i%cellCount+1}"
+                cell.isSelected = highlighted
+                cell.background = panel(if (highlighted) 0xFFAD51C8.toInt() else missionColors[tile].toInt(),8)
+                cell.isEnabled = active
+            }
+        }
+        cells.forEachIndexed { i, cell -> cell.setOnClickListener {
+            val previous = selected
+            hinted = null
+            if (previous == null || kotlin.math.abs(previous/cellCount-i/cellCount)+
+                    kotlin.math.abs(previous%cellCount-i%cellCount) != 1) {
+                selected = if (previous == i) null else i
+                render("Выбери соседний камень для обмена.")
+            } else {
+                selected = null
+                val move = game.play(previous,i)
+                when (game.outcome) {
+                    Match3Missions.Outcome.WON -> {
+                        val prefs = missionProgress()
+                        val progress = Match3Missions.advance(prefs.getInt("completed",0), index, game.outcome)
+                        val saved = prefs.edit().putInt("completed",progress).commit()
+                        next.visibility = if (saved && index < Match3Missions.levels.lastIndex && progress > index)
+                            View.VISIBLE else View.GONE
+                        render(when {
+                            !saved -> "Цель собрана, но не удалось записать прогресс."
+                            index == Match3Missions.levels.lastIndex -> "Победа! Все миссии пройдены."
+                            else -> "Победа! Открыта следующая миссия."
+                        })
+                    }
+                    Match3Missions.Outcome.LOST -> render("Ходы закончились. Попробуй ещё раз.")
+                    Match3Missions.Outcome.PLAYING -> render(when {
+                        !move.accepted -> "Нет комбинации. Ход не потрачен."
+                        move.shuffled -> "Не осталось комбинаций: поле перемешано бесплатно."
+                        move.waves > 1 -> "Каскад: ${move.waves} комбинации подряд!"
+                        else -> "Комбинация засчитана."
+                    })
+                }
+            }
+        } }
+        hint.setOnClickListener {
+            selected = null
+            hinted = game.hint()
+            render("Поменяй местами две подсвеченные клетки.")
+        }
+        root.addView(hint)
+        root.addView(next)
+        add("↻ НАЧАТЬ СНАЧАЛА") { match3Mission(index) }
+        add("← К СПИСКУ МИССИЙ") { match3MissionMenu() }
+        render("Соедини три камня в линию. В цель идут только камни указанных видов.")
+    }
+
     private fun match3() {
         screen("Три в ряд")
         val react=characterCompanion()
