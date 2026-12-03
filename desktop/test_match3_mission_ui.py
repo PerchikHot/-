@@ -24,6 +24,51 @@ def button(root, label):
 
 @unittest.skipUnless(sys.platform == "win32", "Tk test uses the Windows CI desktop")
 class Match3MissionUITest(unittest.TestCase):
+    def _win(self, app):
+        while app.match3_game.outcome == "playing":
+            first, second = app.match3_game.hint()
+            app.match3_tiles[first].invoke()
+            app.match3_tiles[second].invoke()
+        self.assertEqual(app.match3_game.outcome, "won")
+
+    def test_unlocks_replay_and_restart_with_a_temporary_profile(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                self.assertEqual(button(app, "2. Двойная орбита").cget("state"), tk.DISABLED)
+                self.assertEqual(button(app, "3. Звёздный разлом").cget("state"), tk.DISABLED)
+                button(app, "1. Кристальный маяк").invoke()
+                self._win(app)
+                self.assertTrue((Path(directory) / "match3_campaign.json").exists())
+            finally:
+                app.destroy()
+            restored = nova_desktop.NovaDesktop()
+            try:
+                restored.withdraw()
+                button(restored, "Три в ряд").invoke()
+                self.assertEqual(button(restored, "2. Двойная орбита").cget("state"), tk.NORMAL)
+                button(restored, "2. Двойная орбита").invoke()
+                self.assertEqual(restored.match3_game.moves_left, 12)
+                self._win(restored)
+                button(restored, "К СПИСКУ МИССИЙ").invoke()
+                self.assertEqual(button(restored, "3. Звёздный разлом").cget("state"), tk.NORMAL)
+                button(restored, "1. Кристальный маяк").invoke()
+                self._win(restored)
+                button(restored, "К СПИСКУ МИССИЙ").invoke()
+                self.assertEqual(button(restored, "3. Звёздный разлом").cget("state"), tk.NORMAL)
+                button(restored, "3. Звёздный разлом").invoke()
+                self.assertEqual(restored.match3_game.moves_left, 14)
+                self._win(restored)
+            finally:
+                restored.destroy()
+            self.assertEqual(list(Path(directory).iterdir()), [Path(directory) / "match3_campaign.json"])
+
     def test_menu_starts_mission_and_other_modes_keep_their_controls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
@@ -36,6 +81,7 @@ class Match3MissionUITest(unittest.TestCase):
                 self.assertEqual(app.current_page, "memory")
                 button(app, "Три в ряд").invoke()
                 self.assertEqual(app.current_page, "match3")
+                button(app, "1. Кристальный маяк").invoke()
                 self.assertEqual(len(app.match3_tiles), 36)
                 self.assertEqual(app.match3_game.moves_left, 9)
                 button(app, "ПОДСКАЗКА").invoke()
