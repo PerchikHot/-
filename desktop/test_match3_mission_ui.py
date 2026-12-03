@@ -1,0 +1,63 @@
+"""Exercise the real Tk menu and a synthetic game without touching the normal profile."""
+import sys
+import tempfile
+import tkinter as tk
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import nova_desktop
+
+
+def descendants(widget):
+    for child in widget.winfo_children():
+        yield child
+        yield from descendants(child)
+
+
+def button(root, label):
+    for child in descendants(root):
+        if isinstance(child, tk.Button) and child.cget("text") == label:
+            return child
+    raise AssertionError(f"No button: {label}")
+
+
+@unittest.skipUnless(sys.platform == "win32", "Tk test uses the Windows CI desktop")
+class Match3MissionUITest(unittest.TestCase):
+    def test_menu_starts_mission_and_other_modes_keep_their_controls(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                self.assertEqual(app.current_page, "memory")
+                button(app, "Три в ряд").invoke()
+                self.assertEqual(app.current_page, "match3")
+                self.assertEqual(len(app.match3_tiles), 36)
+                self.assertEqual(app.match3_game.moves_left, 9)
+                button(app, "ПОДСКАЗКА").invoke()
+                for _ in range(9):
+                    if app.match3_game.outcome != "playing":
+                        break
+                    first, second = app.match3_game.hint()
+                    app.match3_tiles[first].invoke()
+                    app.match3_tiles[second].invoke()
+                self.assertEqual(app.match3_game.outcome, "won")
+                self.assertIn("Миссия пройдена", app.match3_status.cget("text"))
+                self.assertEqual(app.match3_tiles[0].cget("state"), tk.DISABLED)
+                button(app, "НАЧАТЬ ЗАНОВО").invoke()
+                self.assertEqual(app.match3_game.moves_left, 9)
+                button(app, "Моя галерея").invoke()
+                self.assertEqual(app.current_page, "gallery")
+                button(app, "Игра на память").invoke()
+                self.assertEqual(app.current_page, "memory")
+                self.assertTrue(app.buttons)
+            finally:
+                app.destroy()
+
+
+if __name__ == "__main__":
+    unittest.main()
