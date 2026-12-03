@@ -53,7 +53,7 @@ class Move:
 class Match3Mission:
     """Кристальный маяк: collect 12 blue diamonds in nine accepted moves."""
 
-    def __init__(self, *, seed=5824, moves=9, goal=12, board=None):
+    def __init__(self, *, seed=6, moves=9, goal=12, board=None):
         if type(moves) is not int or type(goal) is not int or moves < 1 or goal < 1:
             raise ValueError("Mission limits must be positive integers")
         self._rng = random.Random(seed)
