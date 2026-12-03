@@ -14,6 +14,7 @@ class MainActivity : Activity() {
     private var journeyAwarded = false
     private var pauseTimedRound: (() -> Unit)? = null
     private var resumeTimedRound: (() -> Unit)? = null
+    private var missionAttempt: Pair<Int, Match3Missions.Game>? = null
     override fun onPause() {
         pauseTimedRound?.invoke()
         super.onPause()
@@ -21,6 +22,19 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         resumeTimedRound?.invoke()
+    }
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        missionAttempt?.let { (index, game) ->
+            outState.putInt(MISSION_INDEX_KEY, index)
+            outState.putIntArray(MISSION_MOVES_KEY, game.replayCheckpoint())
+        }
+    }
+
+    private companion object {
+        // Bump when changing mission definitions or deterministic board generation.
+        const val MISSION_INDEX_KEY = "match3_mission_index_v1"
+        const val MISSION_MOVES_KEY = "match3_mission_swaps_v1"
     }
     private val bg = Color.rgb(9, 17, 39)
     private val blue = Color.rgb(41, 101, 201)
@@ -44,7 +58,9 @@ class MainActivity : Activity() {
                   catch (_: java.time.DateTimeException) { memory() }
             }
             "match3" -> match3()
-            "match3_missions" -> match3MissionMenu()
+            "match3_missions" -> {
+                if (!restoreMatch3Mission(savedInstanceState)) match3MissionMenu()
+            }
             "differences" -> differences()
             "reveal" -> reveal()
             else -> home()
@@ -53,6 +69,7 @@ class MainActivity : Activity() {
     private fun screen(title: String) {
         pauseTimedRound = null
         resumeTimedRound = null
+        missionAttempt = null
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(14), dp(18), dp(14), dp(18))
@@ -880,10 +897,21 @@ class MainActivity : Activity() {
         add("← К РЕЖИМАМ") { finish() }
     }
 
-    private fun match3Mission(index: Int) {
+    private fun restoreMatch3Mission(state: Bundle?): Boolean {
+        val index = state?.getInt(MISSION_INDEX_KEY, -1) ?: return false
+        val swaps = state.getIntArray(MISSION_MOVES_KEY) ?: return false
+        val completed = missionProgress().getInt("completed", 0).coerceIn(0, Match3Missions.levels.size)
+        if (index !in Match3Missions.levels.indices || index > completed) return false
+        val game = Match3Missions.restore(index, swaps) ?: return false
+        match3Mission(index, game)
+        return true
+    }
+
+    private fun match3Mission(index: Int, restored: Match3Missions.Game? = null) {
         val level = Match3Missions.levels[index]
-        val game = Match3Missions.Game(level)
+        val game = restored ?: Match3Missions.Game(level)
         screen("${index+1}. ${level.title}")
+        missionAttempt = index to game
         val goal = TextView(this).apply {
             textSize = 17f; setTextColor(Color.WHITE); gravity = Gravity.CENTER
             setPadding(0, dp(4), 0, dp(8))
@@ -978,7 +1006,20 @@ class MainActivity : Activity() {
         root.addView(next)
         add("↻ НАЧАТЬ СНАЧАЛА") { match3Mission(index) }
         add("← К СПИСКУ МИССИЙ") { match3MissionMenu() }
-        render("Соедини три камня в линию. В цель идут только камни указанных видов.")
+        val completed = missionProgress().getInt("completed", 0)
+        if (game.outcome == Match3Missions.Outcome.WON &&
+            index < Match3Missions.levels.lastIndex && completed > index)
+            next.visibility = View.VISIBLE
+        render(when (game.outcome) {
+            Match3Missions.Outcome.PLAYING -> if (restored != null) "Миссия продолжена."
+                else "Соедини три камня в линию. В цель идут только камни указанных видов."
+            Match3Missions.Outcome.WON -> when {
+                completed <= index -> "Цель собрана, но не удалось записать прогресс."
+                index == Match3Missions.levels.lastIndex -> "Победа! Все миссии пройдены."
+                else -> "Победа! Открыта следующая миссия."
+            }
+            Match3Missions.Outcome.LOST -> "Ходы закончились. Попробуй ещё раз."
+        })
     }
 
     private fun match3() {

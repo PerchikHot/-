@@ -6,6 +6,7 @@ import kotlin.random.Random
 internal object Match3Missions {
     const val SIDE = 6
     const val COLORS = 5
+    private const val CELLS = SIDE * SIDE
 
     data class Level(val title: String, val moves: Int, val goals: Map<Int, Int>, val seed: Int)
     data class Move(val accepted: Boolean, val waves: Int = 0, val shuffled: Boolean = false)
@@ -20,6 +21,18 @@ internal object Match3Missions {
     fun advance(completed: Int, played: Int, result: Outcome): Int {
         val count = completed.coerceIn(0, levels.size)
         return if (result == Outcome.WON && played == count && played in levels.indices) count + 1 else count
+    }
+
+    /** Replay only accepted swaps so board, totals, moves and RNG continuation stay identical. */
+    fun restore(levelIndex: Int, swaps: IntArray): Game? {
+        val level = levels.getOrNull(levelIndex) ?: return null
+        if (swaps.size > level.moves) return null
+        val game = Game(level)
+        for (swap in swaps) {
+            if (swap !in 0 until CELLS*CELLS || !game.play(swap / CELLS, swap % CELLS).accepted)
+                return null
+        }
+        return game
     }
 
     fun matches(board: List<Int>): Set<Int> {
@@ -58,6 +71,9 @@ internal object Match3Missions {
         private val random = Random(level.seed)
         private var tiles: MutableList<Int> = freshBoard()
         private val totals = IntArray(COLORS)
+        private val acceptedSwaps = mutableListOf<Int>()
+
+        fun replayCheckpoint(): IntArray = acceptedSwaps.toIntArray()
 
         val board: List<Int> get() = tiles.toList()
         val collected: List<Int> get() = totals.toList()
@@ -125,6 +141,7 @@ internal object Match3Missions {
             val reshuffle = matched.isNotEmpty() ||
                 (outcome == Outcome.PLAYING && candidates(tiles).none())
             if (reshuffle) tiles = freshBoard()
+            acceptedSwaps += a * CELLS + b
             return Move(true, waves, reshuffle)
         }
     }

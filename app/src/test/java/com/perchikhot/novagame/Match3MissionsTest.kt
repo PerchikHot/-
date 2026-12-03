@@ -81,4 +81,38 @@ class Match3MissionsTest {
             assertEquals(level.title, Match3Missions.Outcome.WON, game.outcome)
         }
     }
+
+    @Test fun checkpointRestoresExactBoardAndNextCascadeWithoutChangingTheOriginal() {
+        for ((index, level) in Match3Missions.levels.withIndex()) {
+            val playing = Match3Missions.Game(level)
+            assertFalse(playing.play(0, 0).accepted)
+            val first = playing.hint()!!
+            assertTrue(playing.play(first.first, first.second).accepted)
+            val snapshot = playing.replayCheckpoint()
+            assertEquals(1, snapshot.size)
+            val resumed = requireNotNull(Match3Missions.restore(index, snapshot))
+            assertEquals(playing.board, resumed.board)
+            assertEquals(playing.collected, resumed.collected)
+            assertEquals(playing.movesLeft, resumed.movesLeft)
+            assertEquals(playing.outcome, resumed.outcome)
+            assertEquals(playing.hint(), resumed.hint())
+            val second = playing.hint()
+            if (second != null) {
+                val movesBefore = playing.movesLeft
+                assertTrue(resumed.play(second.first, second.second).accepted)
+                assertEquals(movesBefore, playing.movesLeft)
+                assertTrue(playing.play(second.first, second.second).accepted)
+                assertEquals(playing.board, resumed.board)
+                assertEquals(playing.collected, resumed.collected)
+                assertEquals(playing.outcome, resumed.outcome)
+            }
+        }
+    }
+
+    @Test fun malformedReplayIsRejectedWithoutOpeningAnInvalidMission() {
+        assertNull(Match3Missions.restore(-1, intArrayOf()))
+        assertNull(Match3Missions.restore(0, intArrayOf(-1)))
+        assertNull(Match3Missions.restore(0, intArrayOf(0)))
+        assertNull(Match3Missions.restore(0, IntArray(Match3Missions.levels.first().moves + 1)))
+    }
 }
