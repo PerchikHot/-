@@ -76,6 +76,8 @@ class Match3Mission:
                 any(type(color) is not int or not 0 <= color < COLORS or
                     type(target) is not int or target < 1 for color, target in goals)):
             raise ValueError("Mission limits and goals must be valid")
+        self.mission = mission
+        self._accepted_swaps: list[tuple[int, int]] = []
         self._rng = random.Random(mission.seed if seed is None else seed)
         self.moves_left = moves
         self.goal = goals[0][1]
@@ -102,6 +104,9 @@ class Match3Mission:
     @property
     def goal_progress(self) -> tuple[tuple[int, int, int], ...]:
         return tuple((color, self._totals[color], target) for color, target in self._goals)
+
+    def replay_checkpoint(self) -> tuple[tuple[int, int], ...]:
+        return tuple(self._accepted_swaps)
 
     def _fresh_board(self) -> list[int]:
         for _ in range(32):
@@ -157,4 +162,5 @@ class Match3Mission:
         shuffled = bool(matched) or (self.outcome == "playing" and not any(_candidates(self._board)))
         if shuffled:
             self._board = self._fresh_board()
+        self._accepted_swaps.append((a, b))
         return Move(True, waves, shuffled)

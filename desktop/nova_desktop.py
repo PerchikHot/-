@@ -26,6 +26,7 @@ from memory_stats import (default_stats_path, load_memory_stats, record_memory_w
 from memory_session import load_session, save_session, clear_session
 from match3_mission import MISSIONS, Match3Mission, SIDE as MATCH3_SIDE
 from match3_campaign import advance_completed, load_completed, save_completed
+from match3_checkpoint import clear_attempt, load_attempt, save_attempt
 from gallery_favorites import favorites_file, load_favorites, save_favorites, favorite_key
 
 BACKGROUND = "#0C0A22"
@@ -514,8 +515,10 @@ class NovaDesktop(tk.Tk):
         self.match3_game = None
         self.match3_index = None
         self.match3_save_failed = False
+        self.match3_checkpoint_failed = False
         self.base_stats_path = default_stats_path()
         self.match3_campaign_path = self.base_stats_path.with_name("match3_campaign.json")
+        self.match3_checkpoint_path = self.base_stats_path.with_name("match3_current_attempt.json")
         self.match3_completed = load_completed(self.match3_campaign_path)
         self.session_path = self.base_stats_path.with_name("current_memory_session.json")
         self.stats_path = self.base_stats_path
@@ -662,7 +665,16 @@ class NovaDesktop(tk.Tk):
         # An already completed stage stays available for practice.
         self.match3_completed = max(self.match3_completed, load_completed(self.match3_campaign_path))
         self._label(self.content, "ТРИ В РЯД: МИССИИ", 21).pack(pady=(12, 6))
-        self._label(self.content, f"Пройдено: {self.match3_completed} из {len(MISSIONS)}").pack(pady=(0, 12))
+        self._label(self.content, f"Пройдено: {self.match3_completed} из {len(MISSIONS)}").pack(pady=(0, 8))
+        saved = load_attempt(self.match3_checkpoint_path, self.match3_completed)
+        if saved is not None:
+            index, game = saved
+            self._label(self.content, f"Сохранена попытка: {MISSIONS[index].title} • Ходов осталось: {game.moves_left}", 11).pack()
+            resume_actions = tk.Frame(self.content, bg=BACKGROUND)
+            resume_actions.pack(pady=(3, 6))
+            self._button(resume_actions, "Продолжить", self._resume_match3_mission).pack(side="left", padx=4)
+            self._button(resume_actions, "Начать заново",
+                         lambda: self._start_match3_mission(index)).pack(side="left", padx=4)
         colors = ("◆", "●", "■", "★", "♥")
         for index, mission in enumerate(MISSIONS):
             unlocked = index <= self.match3_completed
@@ -676,15 +688,48 @@ class NovaDesktop(tk.Tk):
                 "Доступна" if unlocked else "Закрыта • пройди предыдущую")
             self._label(self.content, f"{goals} • {mission.moves} ходов • {state}", 11).pack()
 
+    def _confirm_match3_discard(self, title):
+        staged = load_attempt(self.match3_checkpoint_path, self.match3_completed)
+        live = self.match3_game
+        has_moves = (live is not None and live.outcome == "playing" and
+                     bool(live.replay_checkpoint()))
+        if staged is None and not has_moves:
+            return True
+        if not messagebox.askyesno(title,
+                "Ходы этой попытки будут сброшены. Открытые миссии сохранятся.",
+                parent=self):
+            return False
+        try:
+            clear_attempt(self.match3_checkpoint_path)
+        except OSError:
+            messagebox.showerror("Сохранение", "Не удалось сбросить текущую попытку.", parent=self)
+            return False
+        return True
+
+    def _resume_match3_mission(self):
+        saved = load_attempt(self.match3_checkpoint_path, self.match3_completed)
+        if saved is None:
+            self._show("match3")
+            return
+        self.match3_index, self.match3_game = saved
+        self.match3_save_failed = False
+        self.match3_checkpoint_failed = False
+        self._show("match3")
+
     def _start_match3_mission(self, index):
         if not 0 <= index < len(MISSIONS) or index > self.match3_completed:
+            return
+        if not self._confirm_match3_discard("Начать миссию заново?"):
             return
         self.match3_index = index
         self.match3_game = Match3Mission(mission=MISSIONS[index])
         self.match3_save_failed = False
+        self.match3_checkpoint_failed = False
         self._show("match3")
 
     def _return_to_match3_campaign(self):
+        if not self._confirm_match3_discard("Завершить текущую попытку?"):
+            return
         self.match3_index = None
         self.match3_game = None
         self._show("match3")
@@ -739,6 +784,11 @@ class NovaDesktop(tk.Tk):
                 message = "Миссия пройдена! Следующую можно выбрать в списке."
         elif game.outcome == "lost":
             message = "Ходы закончились. Можно начать заново."
+        if self.match3_checkpoint_failed:
+            if playing:
+                message += "\nНе удалось сохранить попытку. Эти ходы могут не восстановиться."
+            else:
+                message += "\nНе удалось убрать старое сохранение попытки."
         self.match3_status.config(text=message)
         self.match3_hint_button.config(state=tk.NORMAL if playing else tk.DISABLED)
         for index, color in enumerate(game.board):
@@ -775,6 +825,15 @@ class NovaDesktop(tk.Tk):
                     self.match3_completed = save_completed(self.match3_campaign_path, completed)
                 except OSError:
                     self.match3_save_failed = True
+            try:
+                if self.match3_game.outcome == "playing":
+                    save_attempt(self.match3_checkpoint_path, self.match3_index,
+                                 self.match3_completed, self.match3_game)
+                else:
+                    clear_attempt(self.match3_checkpoint_path)
+                self.match3_checkpoint_failed = False
+            except (OSError, ValueError):
+                self.match3_checkpoint_failed = True
         self._match3_render(
             "Нет комбинации: ход не потрачен." if not move.accepted else
             "Комбинаций больше не было: поле перемешано бесплатно." if move.shuffled else
@@ -787,8 +846,11 @@ class NovaDesktop(tk.Tk):
         self._match3_render("Поменяй местами две отмеченные клетки.")
 
     def _match3_restart(self):
+        if not self._confirm_match3_discard("Начать миссию заново?"):
+            return
         self.match3_game = Match3Mission(mission=MISSIONS[self.match3_index])
         self.match3_save_failed = False
+        self.match3_checkpoint_failed = False
         self.match3_selected = None
         self.match3_hint_tiles = ()
         self._match3_render()
