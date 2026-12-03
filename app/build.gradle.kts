@@ -6,8 +6,8 @@ android { namespace = "com.perchikhot.novagame"; compileSdk = 35
  buildTypes {
      getByName("debug") {
          if (sideBySide) {
-             applicationIdSuffix = ".menutest"
-             resValue("string", "nova_app_label", "NOVA GAME (меню)")
+             applicationIdSuffix = ".missionresumetest"
+             resValue("string", "nova_app_label", "NOVA GAME (пауза)")
          }
      }
  }
@@ -15,4 +15,7 @@ android { namespace = "com.perchikhot.novagame"; compileSdk = 35
  kotlinOptions { jvmTarget = "17" }
 }
 
-dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.robolectric:robolectric:4.14.1")
+}

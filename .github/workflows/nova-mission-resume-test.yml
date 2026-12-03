@@ -1,0 +1,61 @@
+name: Nova mission resume test APK
+
+on:
+  push:
+    branches: [fix/nova-mission-resume-20261203]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  side-by-side-apk:
+    if: github.ref == 'refs/heads/fix/nova-mission-resume-20261203'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Configure Android 35 tools
+        run: |
+          sdk_root="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$sdkmanager" ]; then
+            sdkmanager=$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          fi
+          test -n "$sdkmanager" && test -x "$sdkmanager"
+          yes | "$sdkmanager" --licenses > /dev/null || true
+          "$sdkmanager" 'platforms;android-35' 'build-tools;35.0.0'
+          echo "NOVA_ANDROID_SDK=$sdk_root" >> "$GITHUB_ENV"
+      - name: Generate launcher icons
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 tools/build_icons.py
+          python3 tools/build_icons.py --verify
+      - name: Test and package the isolated Android build
+        run: gradle -PnovaSideBySide=true testDebugUnitTest assembleDebug --no-daemon
+      - name: Verify APK signature, package and test label
+        run: |
+          tools="$NOVA_ANDROID_SDK/build-tools/35.0.0"
+          apk="app/build/outputs/apk/debug/app-debug.apk"
+          "$tools/apksigner" verify "$apk"
+          "$tools/aapt2" dump badging "$apk" > apk-badging.txt
+          grep -F "package: name='com.perchikhot.novagame.missionresumetest'" apk-badging.txt
+          grep -F "application-label:'NOVA GAME (пауза)'" apk-badging.txt
+          mkdir -p test-artifact
+          cp "$apk" test-artifact/NovaGame-MissionResumeTest.apk
+          cd test-artifact
+          sha256sum NovaGame-MissionResumeTest.apk > SHA256SUMS.txt
+          printf '%s\n' "$GITHUB_SHA" > SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaGame-MissionResumeTest-APK
+          path: test-artifact/
+          if-no-files-found: error
+          retention-days: 14
