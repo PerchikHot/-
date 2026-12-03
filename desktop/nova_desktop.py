@@ -1,4 +1,4 @@
-"""Nova Game Windows preview: offline memory game and local-only image gallery.
+"""Nova Game Windows preview: offline games and local-only image gallery.
 
 This is a separate Windows prototype, not Android feature parity.
 User images are read on demand and never uploaded or modified.
@@ -24,6 +24,7 @@ from memory_stats import (default_stats_path, load_memory_stats, record_memory_w
     save_memory_stats, daily_challenge_seed, load_daily_challenge,
     record_daily_challenge_win, load_best_score, updated_best_score, save_best_score)
 from memory_session import load_session, save_session, clear_session
+from match3_mission import Match3Mission, SIDE as MATCH3_SIDE
 from gallery_favorites import favorites_file, load_favorites, save_favorites, favorite_key
 
 BACKGROUND = "#0C0A22"
@@ -509,6 +510,7 @@ class NovaDesktop(tk.Tk):
         self.last_memory_seed = random.SystemRandom().randrange(1 << 63)
         self.practice_replay = False
         self.game = MemoryGame(seed=self.last_memory_seed, pair_count=self.pair_count)
+        self.match3_game = None
         self.base_stats_path = default_stats_path()
         self.session_path = self.base_stats_path.with_name("current_memory_session.json")
         self.stats_path = self.base_stats_path
@@ -616,6 +618,7 @@ class NovaDesktop(tk.Tk):
         tabs = tk.Frame(self, bg=BACKGROUND)
         tabs.pack(fill="x", padx=24)
         self._button(tabs, "Игра на память", lambda: self._show("memory")).pack(side="left", padx=4)
+        self._button(tabs, "Три в ряд", lambda: self._show("match3")).pack(side="left", padx=4)
         self._button(tabs, "Моя галерея", lambda: self._show("gallery")).pack(side="left", padx=4)
         self._button(tabs, "☄ Реакция", lambda: self._show("reaction")).pack(side="left", padx=4)
         self._button(tabs, "☄ Вызов дня", self._start_daily_today).pack(side="left", padx=4)
@@ -644,9 +647,95 @@ class NovaDesktop(tk.Tk):
             self._memory_page()
         elif page == "reaction":
             self._reaction_page()
+        elif page == "match3":
+            self._match3_page()
         else:
             self._gallery_page()
 
+
+    def _match3_page(self):
+        if self.match3_game is None:
+            self.match3_game = Match3Mission()
+        self.match3_selected = None
+        self.match3_hint_tiles = ()
+        self._label(self.content, "КРИСТАЛЬНЫЙ МАЯК", 21).pack(pady=(3, 4))
+        self.match3_goal = self._label(self.content, "", 13)
+        self.match3_goal.pack()
+        board = tk.Frame(self.content, bg=BACKGROUND)
+        board.pack(pady=(8, 4))
+        self.match3_tiles = []
+        for index in range(MATCH3_SIDE * MATCH3_SIDE):
+            tile = tk.Button(board, font=("Segoe UI Symbol", 18, "bold"),
+                             width=4, height=1, relief="flat", bd=1, padx=0, pady=0,
+                             fg=TEXT, activeforeground=TEXT, disabledforeground=TEXT,
+                             cursor="hand2", command=lambda i=index: self._match3_select(i))
+            tile.grid(row=index // MATCH3_SIDE, column=index % MATCH3_SIDE, padx=2, pady=2)
+            self.match3_tiles.append(tile)
+        tools = tk.Frame(self.content, bg=BACKGROUND)
+        tools.pack()
+        self.match3_hint_button = self._button(tools, "ПОДСКАЗКА", self._match3_hint)
+        self.match3_hint_button.pack(side="left", padx=4)
+        self._button(tools, "НАЧАТЬ ЗАНОВО", self._match3_restart).pack(side="left", padx=4)
+        self.match3_status = self._label(self.content, "", 11)
+        self.match3_status.pack(pady=(5, 0))
+        self._match3_render()
+
+    def _match3_render(self, message="Выбирай соседние камни, чтобы собрать линию из трёх."):
+        game = self.match3_game
+        playing = game.outcome == "playing"
+        symbols = ("◆", "●", "■", "★", "♥")
+        colors = ("#25569A", "#654099", "#29725C", "#805016", "#96365E")
+        self.match3_goal.config(text=(
+            f"◆ Синие ромбы: {min(game.collected, game.goal)}/{game.goal}"
+            f"    •    Ходов осталось: {game.moves_left}"))
+        if game.outcome == "won":
+            message = "Миссия пройдена! Все синие ромбы собраны."
+        elif game.outcome == "lost":
+            message = "Ходы закончились. Можно начать заново."
+        self.match3_status.config(text=message)
+        self.match3_hint_button.config(state=tk.NORMAL if playing else tk.DISABLED)
+        for index, color in enumerate(game.board):
+            chosen = index == self.match3_selected or index in self.match3_hint_tiles
+            self.match3_tiles[index].config(
+                text=symbols[color], bg=colors[color], activebackground=colors[color],
+                relief="solid" if chosen else "flat",
+                highlightthickness=2, highlightbackground=ACCENT if chosen else BACKGROUND,
+                state=tk.NORMAL if playing else tk.DISABLED)
+
+    def _match3_select(self, index):
+        if self.match3_game.outcome != "playing":
+            return
+        previous = self.match3_selected
+        self.match3_hint_tiles = ()
+        if previous == index:
+            self.match3_selected = None
+            self._match3_render()
+            return
+        adjacent = (previous is not None and
+                    abs(previous // MATCH3_SIDE - index // MATCH3_SIDE) +
+                    abs(previous % MATCH3_SIDE - index % MATCH3_SIDE) == 1)
+        if not adjacent:
+            self.match3_selected = index
+            self._match3_render("Выбери соседний камень для обмена.")
+            return
+        self.match3_selected = None
+        move = self.match3_game.play(previous, index)
+        self._match3_render(
+            "Нет комбинации: ход не потрачен." if not move.accepted else
+            "Комбинаций больше не было: поле перемешано бесплатно." if move.shuffled else
+            f"Каскад: {move.waves} комбинации подряд!" if move.waves > 1 else
+            "Комбинация засчитана.")
+
+    def _match3_hint(self):
+        self.match3_selected = None
+        self.match3_hint_tiles = self.match3_game.hint() or ()
+        self._match3_render("Поменяй местами две отмеченные клетки.")
+
+    def _match3_restart(self):
+        self.match3_game = Match3Mission()
+        self.match3_selected = None
+        self.match3_hint_tiles = ()
+        self._match3_render()
 
     def _load_reaction_best(self):
         """Local-only record. A malformed or old file never blocks startup."""
