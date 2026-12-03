@@ -69,6 +69,76 @@ class Match3MissionUITest(unittest.TestCase):
                 restored.destroy()
             self.assertEqual(list(Path(directory).iterdir()), [Path(directory) / "match3_campaign.json"])
 
+    def _single_move(self, app):
+        first, second = app.match3_game.hint()
+        app.match3_tiles[first].invoke()
+        app.match3_tiles[second].invoke()
+
+    def test_cold_start_offers_continue_and_cancelled_restart_preserves_attempt(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                button(app, "1. Кристальный маяк").invoke()
+                self._single_move(app)
+                before = (app.match3_game.board, app.match3_game.goal_progress, app.match3_game.moves_left)
+                self.assertEqual(before[2], 8)
+            finally:
+                app.destroy()
+            restored = nova_desktop.NovaDesktop()
+            try:
+                restored.withdraw()
+                button(restored, "Три в ряд").invoke()
+                self.assertIsNone(restored.match3_game)
+                with patch.object(nova_desktop.messagebox, "askyesno", return_value=False) as confirmation:
+                    button(restored, "Начать заново").invoke()
+                confirmation.assert_called_once()
+                self.assertIsNone(restored.match3_game)
+                button(restored, "Продолжить").invoke()
+                self.assertEqual(
+                    (restored.match3_game.board, restored.match3_game.goal_progress, restored.match3_game.moves_left),
+                    before,
+                )
+                with patch.object(nova_desktop.messagebox, "askyesno", return_value=True):
+                    button(restored, "К СПИСКУ МИССИЙ").invoke()
+                self.assertIsNone(restored.match3_game)
+                with self.assertRaisesRegex(AssertionError, "No button"):
+                    button(restored, "Продолжить")
+            finally:
+                restored.destroy()
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_confirmed_restart_removes_checkpoint_and_error_does_not_stop_play(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            target = Path(directory) / "match3_current_attempt.json"
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                button(app, "1. Кристальный маяк").invoke()
+                self._single_move(app)
+                self.assertTrue(target.exists())
+                with patch.object(nova_desktop.messagebox, "askyesno", return_value=True):
+                    button(app, "НАЧАТЬ ЗАНОВО").invoke()
+                self.assertEqual(app.match3_game.moves_left, 9)
+                self.assertFalse(target.exists())
+                with patch.object(nova_desktop, "save_attempt", side_effect=OSError("synthetic failure")):
+                    self._single_move(app)
+                self.assertEqual(app.match3_game.moves_left, 8)
+                self.assertIn("Не удалось сохранить попытку", app.match3_status.cget("text"))
+                self.assertFalse(target.exists())
+            finally:
+                app.destroy()
+
     def test_menu_starts_mission_and_other_modes_keep_their_controls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
