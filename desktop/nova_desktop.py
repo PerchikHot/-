@@ -674,7 +674,7 @@ class NovaDesktop(tk.Tk):
             resume_actions.pack(pady=(3, 6))
             self._button(resume_actions, "Продолжить", self._resume_match3_mission).pack(side="left", padx=4)
             self._button(resume_actions, "Начать заново",
-                         lambda: self._start_match3_mission(index)).pack(side="left", padx=4)
+                         lambda saved_index=index: self._start_match3_mission(saved_index)).pack(side="left", padx=4)
         colors = ("◆", "●", "■", "★", "♥")
         for index, mission in enumerate(MISSIONS):
             unlocked = index <= self.match3_completed
