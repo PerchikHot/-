@@ -1,6 +1,8 @@
 package com.perchikhot.novagame
 
 import android.content.Intent
+import android.content.DialogInterface
+import java.io.File
 import android.view.View
 import android.view.ViewGroup
 import android.widget.Button
@@ -13,6 +15,7 @@ import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowAlertDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
@@ -85,6 +88,79 @@ class Match3MissionColdResumeTest {
         Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
             assertFalse(controller.get().hasContinue())
             assertTrue(controller.get().buttonBeginningWith("▶  2.").isEnabled)
+        }
+    }
+
+    private fun openMoveAndClose() {
+        val game = Match3Missions.Game(Match3Missions.levels.first())
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            controller.get().buttonBeginningWith("▶  1.").performClick()
+            controller.get().playHint(game)
+        }
+    }
+
+    @Test fun cancelRestartKeepsSavedBoardAndConfirmedAbandonRemovesIt() {
+        openMoveAndClose()
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("↻ НАЧАТЬ ЗАНОВО").performClick()
+            ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+            activity.buttonBeginningWith("▶ ПРОДОЛЖИТЬ").performClick()
+            assertTrue(activity.status().contains("Ходов осталось: 8"))
+            activity.buttonBeginningWith("← К СПИСКУ МИССИЙ").performClick()
+            ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            assertFalse(activity.hasContinue())
+        }
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            assertFalse(controller.get().hasContinue())
+            assertTrue(controller.get().buttonBeginningWith("▶  1.").isEnabled)
+        }
+    }
+
+    @Test fun confirmingRestartBeginsWithFullMovesAndOldCheckpointDoesNotReturn() {
+        openMoveAndClose()
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("↻ НАЧАТЬ ЗАНОВО").performClick()
+            ShadowAlertDialog.getLatestAlertDialog()
+                .getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            assertTrue(activity.status().contains("Ходов осталось: 9"))
+        }
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            assertFalse(controller.get().hasContinue())
+        }
+    }
+
+    @Test fun incompatibleDiskRecordDoesNotResetCampaignOrOpenAnAttempt() {
+        val ctx = RuntimeEnvironment.getApplication()
+        ctx.getSharedPreferences("match3_missions_v1", 0).edit().putInt("completed", 1).commit()
+        val file = File(ctx.noBackupFilesDir, Match3MissionCheckpoint.FILE_NAME)
+        file.parentFile!!.mkdirs()
+        file.writeText("v99:0:37")
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            assertFalse(activity.hasContinue())
+            assertTrue(activity.buttonBeginningWith("▶  2.").isEnabled)
+            assertEquals("v99:0:37", file.readText())
+        }
+    }
+
+    @Test fun failedCheckpointWriteWarnsButDoesNotAffectTheCurrentBoard() {
+        val ctx = RuntimeEnvironment.getApplication()
+        val file = File(ctx.noBackupFilesDir, Match3MissionCheckpoint.FILE_NAME)
+        assertTrue(file.mkdirs())
+        val sentinel = File(file, "keep").apply { writeText("not a checkpoint") }
+        val game = Match3Missions.Game(Match3Missions.levels.first())
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("▶  1.").performClick()
+            activity.playHint(game)
+            assertTrue(activity.status().contains("Ходов осталось: 8"))
+            assertTrue(activity.window.decorView.allViews().filterIsInstance<TextView>()
+                .any { "Не удалось записать попытку" in it.text })
+            assertEquals("not a checkpoint", sentinel.readText())
         }
     }
 }

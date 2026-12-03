@@ -7,6 +7,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import kotlin.random.Random
+import java.io.File
 
 class MainActivity : Activity() {
     private lateinit var root: LinearLayout
@@ -881,17 +882,47 @@ class MainActivity : Activity() {
     private val missionColors = listOf(0xFF2852A0, 0xFF6B36A8, 0xFF1F6B81, 0xFF8E5A22, 0xFF96345D)
 
     private fun missionProgress() = getSharedPreferences("match3_missions_v1", MODE_PRIVATE)
+    private val missionCheckpoint by lazy {
+        Match3MissionCheckpoint(File(noBackupFilesDir, Match3MissionCheckpoint.FILE_NAME))
+    }
+
+    private fun confirmDiscardMission(title: String, proceed: () -> Unit) {
+        if (missionCheckpoint.load() == null) {
+            proceed()
+            return
+        }
+        android.app.AlertDialog.Builder(this)
+            .setTitle(title)
+            .setMessage("Ходы текущей попытки будут сброшены. Пройденные миссии останутся открыты.")
+            .setNegativeButton("Отмена", null)
+            .setPositiveButton("Подтвердить") { _, _ ->
+                if (missionCheckpoint.clear()) proceed()
+                else Toast.makeText(this, "Не удалось сбросить сохранённую попытку.", Toast.LENGTH_LONG).show()
+            }
+            .show()
+    }
 
     private fun match3MissionMenu() {
         screen("Три в ряд: миссии")
         val levels = Match3Missions.levels
         val completed = missionProgress().getInt("completed", 0).coerceIn(0, levels.size)
         label("Пройдено: $completed из ${levels.size}. Собирай камни указанных видов, пока не закончились ходы.",15)
+        val unfinished = missionCheckpoint.load()?.takeIf { it.index <= completed }
+        if (unfinished != null) {
+            val savedLevel = levels[unfinished.index]
+            add("▶ ПРОДОЛЖИТЬ: ${savedLevel.title} • ${unfinished.game.movesLeft} ходов") {
+                match3Mission(unfinished.index, unfinished.game)
+            }
+            add("↻ НАЧАТЬ ЗАНОВО: ${savedLevel.title}") {
+                confirmDiscardMission("Начать миссию заново?") { match3Mission(unfinished.index) }
+            }
+        }
         levels.forEachIndexed { i, level ->
             val goals = level.goals.entries.joinToString("   ") { (stone, amount) -> "${missionIcons[stone]} ×$amount" }
             val state = when { i < completed -> "✓"; i == completed -> "▶"; else -> "🔒" }
             root.addView(button("$state  ${i+1}. ${level.title}\n$goals • ${level.moves} ходов") {
-                match3Mission(i)
+                if (unfinished != null) confirmDiscardMission("Начать новую попытку?") { match3Mission(i) }
+                else match3Mission(i)
             }.apply { isEnabled = i <= completed; alpha = if (isEnabled) 1f else .58f })
         }
         add("← К РЕЖИМАМ") { finish() }
@@ -940,8 +971,11 @@ class MainActivity : Activity() {
                 ).apply { width=0; height=0; setMargins(dp(2),dp(2),dp(2),dp(2)) })
             }
         }
+        var checkpointWriteFailed = false
         val hint = button("💡 ПОКАЗАТЬ КОМБИНАЦИЮ") {}
-        val next = button("▶ СЛЕДУЮЩАЯ МИССИЯ") { match3Mission(index+1) }.apply {
+        val next = button("▶ СЛЕДУЮЩАЯ МИССИЯ") {
+            confirmDiscardMission("Перейти к следующей миссии?") { match3Mission(index+1) }
+        }.apply {
             visibility = View.GONE
         }
         fun render(message: String) {
@@ -950,7 +984,9 @@ class MainActivity : Activity() {
                 "${missionIcons[stone]} ${minOf(collection[stone],amount)}/$amount"
             }
             goal.text = "$goals\nХодов осталось: ${game.movesLeft}"
-            note.text = message
+            note.text = if (checkpointWriteFailed)
+                "$message\nНе удалось записать попытку. После нового запуска она может не продолжиться."
+            else message
             val active = game.outcome == Match3Missions.Outcome.PLAYING
             hint.isEnabled = active
             val board = game.board
@@ -974,6 +1010,10 @@ class MainActivity : Activity() {
             } else {
                 selected = null
                 val move = game.play(previous,i)
+                if (move.accepted) {
+                    checkpointWriteFailed = if (game.outcome == Match3Missions.Outcome.PLAYING)
+                        !missionCheckpoint.save(index, game) else !missionCheckpoint.clear()
+                }
                 when (game.outcome) {
                     Match3Missions.Outcome.WON -> {
                         val prefs = missionProgress()
@@ -1004,8 +1044,12 @@ class MainActivity : Activity() {
         }
         root.addView(hint)
         root.addView(next)
-        add("↻ НАЧАТЬ СНАЧАЛА") { match3Mission(index) }
-        add("← К СПИСКУ МИССИЙ") { match3MissionMenu() }
+        add("↻ НАЧАТЬ ЗАНОВО") {
+            confirmDiscardMission("Начать миссию заново?") { match3Mission(index) }
+        }
+        add("← К СПИСКУ МИССИЙ") {
+            confirmDiscardMission("Завершить текущую попытку?") { match3MissionMenu() }
+        }
         val completed = missionProgress().getInt("completed", 0)
         if (game.outcome == Match3Missions.Outcome.WON &&
             index < Match3Missions.levels.lastIndex && completed > index)
