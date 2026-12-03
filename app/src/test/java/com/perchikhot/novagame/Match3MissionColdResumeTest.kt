@@ -2,6 +2,7 @@ package com.perchikhot.novagame
 
 import android.content.Intent
 import android.content.DialogInterface
+import android.os.Looper
 import java.io.File
 import android.view.View
 import android.view.ViewGroup
@@ -14,6 +15,7 @@ import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowAlertDialog
 
@@ -106,12 +108,15 @@ class Match3MissionColdResumeTest {
             activity.buttonBeginningWith("↻ НАЧАТЬ ЗАНОВО").performClick()
             ShadowAlertDialog.getLatestAlertDialog()
                 .getButton(DialogInterface.BUTTON_NEGATIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
             activity.buttonBeginningWith("▶ ПРОДОЛЖИТЬ").performClick()
             assertTrue(activity.status().contains("Ходов осталось: 8"))
             activity.buttonBeginningWith("← К СПИСКУ МИССИЙ").performClick()
             ShadowAlertDialog.getLatestAlertDialog()
                 .getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
             assertFalse(activity.hasContinue())
+            assertTrue(activity.buttonBeginningWith("▶  1.").isEnabled)
         }
         Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
             assertFalse(controller.get().hasContinue())
@@ -126,6 +131,7 @@ class Match3MissionColdResumeTest {
             activity.buttonBeginningWith("↻ НАЧАТЬ ЗАНОВО").performClick()
             ShadowAlertDialog.getLatestAlertDialog()
                 .getButton(DialogInterface.BUTTON_POSITIVE).performClick()
+            shadowOf(Looper.getMainLooper()).idle()
             assertTrue(activity.status().contains("Ходов осталось: 9"))
         }
         Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
