@@ -29,7 +29,8 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         ImageLibrary.installBundled(this)
         score = getPreferences(MODE_PRIVATE).getInt("score",0)
-        if (ImageLibrary.imported(this).isEmpty() && (1..2).all { getSharedPreferences("folders",MODE_PRIVATE).getString("folder_$it",null)==null }) {
+        if (intent.getStringExtra(PuzzlePhoto.EXTRA_URI) == null &&
+            ImageLibrary.imported(this).isEmpty() && (1..2).all { getSharedPreferences("folders",MODE_PRIVATE).getString("folder_$it",null)==null }) {
             startActivity(android.content.Intent(this,FolderSettingsActivity::class.java))
         }
         when(intent.getStringExtra("mode")) {
@@ -101,13 +102,13 @@ class MainActivity : Activity() {
         getPreferences(MODE_PRIVATE).edit().putInt("score",score).apply()
         Toast.makeText(this,"+$points очков! Всего: $score",Toast.LENGTH_SHORT).show()
     }
-    private fun back() {
+    private fun back(returnLabel: String = "← ВЫБОР РЕЖИМОВ") {
         root.addView(button("↻ НАЧАТЬ ЗАНОВО") {
             val restart=android.content.Intent(this,MainActivity::class.java).apply {putExtras(intent)}
             startActivity(restart)
             finish()
         },LinearLayout.LayoutParams(-1,dp(52)).apply {topMargin=dp(10)})
-        root.addView(button("← ВЫБОР РЕЖИМОВ") {finish()},
+        root.addView(button(returnLabel) {finish()},
             LinearLayout.LayoutParams(-1,dp(52)).apply {topMargin=dp(14)})
     }
     private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
@@ -534,47 +535,59 @@ class MainActivity : Activity() {
     private fun puzzle() {
         screen("Фото-пазл")
         val page=root
-        label("Загружаем случайную фотографию…",16)
-        back()
-        val checkpointPrefs=getSharedPreferences("puzzle_checkpoint",MODE_PRIVATE)
-        val savedCheckpoint=checkpointPrefs.getString("round_v1",null)
-        val restored=PuzzleSession.decode(savedCheckpoint)
+        val selected = intent.getStringExtra(PuzzlePhoto.EXTRA_URI)
+        label(if (selected == null) "Загружаем фото для пазла…" else "Загружаем выбранное фото…", 16)
+        val loading = page.getChildAt(page.childCount - 1)
+        if (selected == null) back() else back("← В ГАЛЕРЕЮ")
+        val checkpointPrefs = getSharedPreferences("puzzle_checkpoint", MODE_PRIVATE)
+        val checkpointKey = PuzzlePhoto.checkpointKey(selected)
+        val savedCheckpoint = checkpointPrefs.getString(checkpointKey, null)
+        val restored = PuzzleSession.decode(savedCheckpoint)
         Thread {
-            fun decodePhoto(photoUri: android.net.Uri?): android.graphics.Bitmap? {
-                if(photoUri==null) return null
+            fun decodePhoto(photoUri: android.net.Uri): android.graphics.Bitmap? {
                 return try {
-                    val source=android.graphics.ImageDecoder.createSource(contentResolver,photoUri)
-                    android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
-                        decoder.setTargetSize(600,600)
+                    val bitmap = if (android.os.Build.VERSION.SDK_INT >= 28) {
+                        val source = android.graphics.ImageDecoder.createSource(contentResolver, photoUri)
+                        android.graphics.ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                            decoder.setTargetSize(600, 600)
+                        }
+                    } else {
+                        // ImageDecoder is not available on supported Android 8 builds.
+                        val bounds = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        contentResolver.openInputStream(photoUri)?.use {
+                            android.graphics.BitmapFactory.decodeStream(it, null, bounds)
+                        }
+                        val options = android.graphics.BitmapFactory.Options().apply {
+                            inSampleSize = ImageSampling.sampleSize(bounds.outWidth, bounds.outHeight, 600)
+                        }
+                        contentResolver.openInputStream(photoUri)?.use {
+                            android.graphics.BitmapFactory.decodeStream(it, null, options)
+                        }
                     }
-                } catch (_:Exception) {null}
+                    bitmap?.takeIf { it.width >= 3 && it.height >= 3 }
+                } catch (_: Exception) { null }
             }
-            val oldUri=restored?.uri?.let { android.net.Uri.parse(it) }
-            val oldBitmap=decodePhoto(oldUri)
-            // A revoked photo URI must not trap the player on a blank screen.
-            // Preserve the old checkpoint for recovery before starting fresh.
-            val fallbackUri=if(oldBitmap==null) ImageLibrary.randomUri(this) else null
-            val fallbackBitmap=if(oldBitmap==null) decodePhoto(fallbackUri) else null
-            val uri=if(oldBitmap!=null) oldUri else fallbackUri
-            val bitmap=oldBitmap ?: fallbackBitmap
-            val resumed=PuzzleSession.canResume(restored,oldBitmap!=null)
-            val backupOk=if(savedCheckpoint!=null && !resumed && bitmap!=null) {
-                // Preserve even malformed legacy saves; never overwrite an
-                // earlier recovery copy with a second inaccessible round.
-                if(checkpointPrefs.contains("unavailable_round_backup_v1")) false
-                else checkpointPrefs.edit().putString("unavailable_round_backup_v1",
-                    savedCheckpoint).commit()
-            } else true
+            val photo = PuzzlePhoto.load(selected, restored, {
+                decodePhoto(android.net.Uri.parse(it))
+            }, { ImageLibrary.randomUri(this)?.toString() })
+            val resumed = photo?.resumed
             runOnUiThread {
-                if(!backupOk) {
+                if (isFinishing || isDestroyed || root !== page) return@runOnUiThread
+                page.removeView(loading)
+                if (photo == null) {
+                    label(if (selected == null) "Нет доступных фото. Импортируй ZIP через «Мои папки»."
+                        else "Выбранное фото недоступно. Вернись в галерею и выбери другое.")
+                    return@runOnUiThread
+                }
+                // Only the default puzzle uses the legacy recovery slot.
+                // Switching gallery photos intentionally starts a distinct round.
+                val needsBackup = selected == null && savedCheckpoint != null && resumed == null
+                if (needsBackup && (checkpointPrefs.contains("unavailable_round_backup_v1") ||
+                        !checkpointPrefs.edit().putString("unavailable_round_backup_v1", savedCheckpoint).commit())) {
                     label("Не удалось сохранить резервную копию партии. Исходный прогресс не изменён.")
                     return@runOnUiThread
                 }
-                if(root!==page) return@runOnUiThread
-                if(bitmap==null) {
-                    label("Нет доступных фото. Импортируй ZIP через «Мои папки».")
-                    return@runOnUiThread
-                }
+                val bitmap = photo.image
                 label("Передвигай фрагменты рядом с пустой клеткой, чтобы собрать картинку.",15)
                 val side=minOf(bitmap.width,bitmap.height)
                 val square=android.graphics.Bitmap.createBitmap(bitmap,(bitmap.width-side)/2,(bitmap.height-side)/2,side,side)
@@ -586,26 +599,26 @@ class MainActivity : Activity() {
                 // crashes if the blank lands in the top-left corner.
                 val options=getSharedPreferences("puzzle_options",MODE_PRIVATE)
                 var selectedDifficulty=options.getInt("difficulty",1).coerceIn(0,2)
-                val cells = (if(resumed) restored?.cells else null)?.toMutableList()
+                val cells = resumed?.cells?.toMutableList()
                     ?: PuzzleBoard.scramble(PuzzleBoard.difficultySteps(selectedDifficulty))
-                var moves=if(resumed) restored?.moves ?: 0 else 0
-                var hintsUsed=if(resumed) restored?.hints ?: 0 else 0
+                var moves = resumed?.moves ?: 0
+                var hintsUsed = resumed?.hints ?: 0
                 var rewarded=false
                 // v3 checkpoint restores the last legal undo even after an
                 // Android process kill. Older v1/v2 rounds simply have none.
-                var lastMoveBefore: List<Int>? = if(resumed) restored?.previous else null
+                var lastMoveBefore: List<Int>? = resumed?.previous
                 // A move or hint is not accepted until its checkpoint is
                 // durable. Otherwise a process kill silently loses progress.
                 fun checkpoint(): Boolean {
-                    val value=uri?.let { PuzzleSession.encode(it.toString(),cells,moves,hintsUsed,lastMoveBefore) }
+                    val value = PuzzleSession.encode(photo.uri, cells, moves, hintsUsed, lastMoveBefore)
                     val saved=value!=null &&
-                        checkpointPrefs.edit().putString("round_v1",value).commit()
+                        checkpointPrefs.edit().putString(checkpointKey,value).commit()
                     if(!saved) {
                         Toast.makeText(this,"Не удалось сохранить пазл",Toast.LENGTH_SHORT).show()
                     }
                     return saved
                 }
-                if(!resumed) checkpoint()
+                if (resumed == null && !checkpoint()) return@runOnUiThread
                 val records=getSharedPreferences("puzzle_records",MODE_PRIVATE)
                 val previousBest=records.getInt("best_moves_3x3",0).takeIf {it>0}
                 val progressLabel=TextView(this).apply {
@@ -651,7 +664,7 @@ class MainActivity : Activity() {
                                 // unfinished checkpoint. Remove the old save
                                 // BEFORE awarding points; rollback on failure.
                                 val saved=if(solved) checkpointPrefs.edit()
-                                    .remove("round_v1").commit() else checkpoint()
+                                    .remove(checkpointKey).commit() else checkpoint()
                                 if(!saved) {
                                     cells.clear();cells.addAll(before);moves--
                                     lastMoveBefore=oldUndo
@@ -742,11 +755,12 @@ class MainActivity : Activity() {
                 }
                 root.addView(difficultyButton)
                 add("↻ НОВЫЙ ПАЗЛ (сброс текущего)") {
-                    if(checkpointPrefs.edit().remove("round_v1").commit()) puzzle()
+                    if(checkpointPrefs.edit().remove(checkpointKey).commit()) puzzle()
                     else Toast.makeText(this,"Не удалось сбросить пазл",Toast.LENGTH_SHORT).show()
                 }
-                if(resumed) label("Продолжена сохранённая партия • $moves ходов",14)
-                else if(savedCheckpoint!=null) label("Старое сохранение недоступно. Исходные данные сохранены в резервной копии.",14)
+                if(resumed != null) label("Продолжена сохранённая партия • $moves ходов",14)
+                else if(needsBackup) label("Старое сохранение недоступно. Исходные данные сохранены в резервной копии.",14)
+                if(selected != null) label("Прогресс фото из галереи сохранён отдельно от пазла в меню.",14)
                 val preview=ImageView(this).apply {setImageBitmap(square);scaleType=ImageView.ScaleType.FIT_CENTER}
                 label("Образец",16)
                 root.addView(preview,LinearLayout.LayoutParams(-1,dp(150)))

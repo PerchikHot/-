@@ -5,6 +5,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.net.Uri
 import android.graphics.Color
+import android.graphics.Bitmap
 import android.view.Gravity
 import android.widget.*
 import android.view.ViewGroup
@@ -61,6 +62,35 @@ class GalleryActivity : Activity() {
             }
         } catch (_:Exception) { null }
 
+    private fun previewPhoto(uri: Uri, bitmap: Bitmap?) {
+        val frame = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.BLACK)
+        }
+        frame.addView(ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            if (bitmap != null) setImageBitmap(bitmap)
+            else setImageResource(android.R.drawable.ic_menu_report_image)
+            contentDescription = "Вернуться в галерею"
+            setOnClickListener { draw() }
+        }, LinearLayout.LayoutParams(-1, 0, 1f))
+        if (bitmap != null) {
+            frame.addView(Button(this).apply {
+                text = "🧩 Собрать пазл"
+                setOnClickListener {
+                    // Same-app activity: use the local URI as an extra, not
+                    // an external share or a copy of the image.
+                    startActivity(Intent(this@GalleryActivity, MainActivity::class.java).apply {
+                        putExtra("mode", "puzzle")
+                        putExtra(PuzzlePhoto.EXTRA_URI, uri.toString())
+                    })
+                }
+            })
+        }
+        fullscreenOpen = true
+        setContentView(frame)
+    }
+
     private fun saved(): MutableList<String> = prefs.getString("uris","")!!.split("\n").filter { it.isNotBlank() }.toMutableList()
     private fun save(items:List<String>) { prefs.edit().putString("uris",items.joinToString("\n")).apply() }
     override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); draw() }
@@ -90,19 +120,13 @@ class GalleryActivity : Activity() {
                     val candidates=filteredLocal.map { Uri.fromFile(it) } + savedItems.map { Uri.parse(it) }
                     // Persisted URIs may become unavailable after a file is moved.
                     // Try other images instead of failing on the first random pick.
-                    val bitmap=candidates.shuffled().asSequence()
-                        .mapNotNull { sampledImage(it,4) }.firstOrNull()
-                    if (bitmap==null) {
-                        Toast.makeText(this@GalleryActivity,"Изображение недоступно",Toast.LENGTH_SHORT).show()
+                    val photo = candidates.shuffled().asSequence()
+                        .mapNotNull { uri -> sampledImage(uri, 4)?.let { uri to it } }
+                        .firstOrNull()
+                    if (photo == null) {
+                        Toast.makeText(this@GalleryActivity, "Изображение недоступно", Toast.LENGTH_SHORT).show()
                     } else {
-                        val full=ImageView(this@GalleryActivity).apply {
-                            setBackgroundColor(Color.BLACK)
-                            scaleType=ImageView.ScaleType.FIT_CENTER
-                            setImageBitmap(bitmap)
-                            setOnClickListener { draw() }
-                        }
-                        fullscreenOpen=true
-                        setContentView(full)
+                        previewPhoto(photo.first, photo.second)
                     }
                 }
             })
@@ -148,13 +172,7 @@ class GalleryActivity : Activity() {
                         scaleType=ImageView.ScaleType.CENTER_CROP
                         setImageBitmap(sampledFile(file,8))
                         setOnClickListener {
-                            val full=ImageView(this@GalleryActivity).apply {
-                                setBackgroundColor(Color.BLACK);scaleType=ImageView.ScaleType.FIT_CENTER
-                                setImageBitmap(sampledFile(file,2))
-                                setOnClickListener {draw()}
-                            }
-                            fullscreenOpen=true
-                            setContentView(full)
+                            previewPhoto(Uri.fromFile(file), sampledFile(file, 2))
                         }
                     }
                     gallery.addView(photo,LinearLayout.LayoutParams(-1,260))
@@ -232,12 +250,7 @@ class GalleryActivity : Activity() {
                 val preview=sampledImage(uri,8)
                 if(preview!=null) setImageBitmap(preview) else setImageResource(android.R.drawable.ic_menu_report_image)
                 setOnClickListener {
-                    val view=ImageView(this@GalleryActivity).apply {setBackgroundColor(Color.BLACK);scaleType=ImageView.ScaleType.FIT_CENTER
-                        val preview=sampledImage(uri,2)
-                        if(preview!=null) setImageBitmap(preview) else setImageResource(android.R.drawable.ic_menu_report_image)}
-                    fullscreenOpen=true
-                    setContentView(view)
-                    view.setOnClickListener {draw()}
+                    previewPhoto(uri, sampledImage(uri, 2))
                 }
             }
             row.addView(image)
