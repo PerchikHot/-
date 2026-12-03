@@ -1,0 +1,90 @@
+package com.perchikhot.novagame
+
+import android.content.Intent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.GridLayout
+import android.widget.TextView
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.Robolectric
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [28])
+class Match3MissionColdResumeTest {
+    private fun View.allViews(): Sequence<View> = sequence {
+        yield(this@allViews)
+        if (this@allViews is ViewGroup) {
+            for (i in 0 until childCount) yieldAll(getChildAt(i).allViews())
+        }
+    }
+
+    private fun MainActivity.buttonBeginningWith(prefix: String): Button =
+        window.decorView.allViews().filterIsInstance<Button>().first { it.text.startsWith(prefix) }
+
+    private fun MainActivity.board(): GridLayout =
+        window.decorView.allViews().filterIsInstance<GridLayout>().firstOrNull()
+            ?: throw AssertionError("Recreated activity returned to mission menu instead of the active board")
+
+    private fun MainActivity.status(): String =
+        window.decorView.allViews().filterIsInstance<TextView>()
+            .first { "Ходов осталось:" in it.text }.text.toString()
+
+    private fun GridLayout.colors(): List<String> =
+        (0 until childCount).map { (getChildAt(it) as Button).text.toString() }
+
+    private fun startIntent() = Intent(RuntimeEnvironment.getApplication(), MainActivity::class.java)
+        .putExtra("mode", "match3_missions")
+
+    private fun MainActivity.hasContinue(): Boolean =
+        window.decorView.allViews().filterIsInstance<Button>().any { it.text.startsWith("▶ ПРОДОЛЖИТЬ") }
+
+    private fun MainActivity.playHint(game: Match3Missions.Game) {
+        val hint = game.hint()!!
+        board().getChildAt(hint.first).performClick()
+        board().getChildAt(hint.second).performClick()
+        assertTrue(game.play(hint.first, hint.second).accepted)
+    }
+
+    @Test fun coldStartOffersContinuationWithoutOpeningBoardUntilRequested() {
+        var beforeTiles: List<String> = emptyList()
+        var beforeStatus = ""
+        val game = Match3Missions.Game(Match3Missions.levels.first())
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("▶  1.").performClick()
+            activity.playHint(game)
+            beforeStatus = activity.status()
+            beforeTiles = activity.board().colors()
+            assertTrue(beforeStatus.contains("Ходов осталось: 8"))
+        }
+        // A new activity receives no saved-instance Bundle (ordinary cold launch).
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            assertFalse(activity.window.decorView.allViews().any { it is GridLayout })
+            assertTrue("No continue button after cold launch", activity.hasContinue())
+            activity.buttonBeginningWith("▶ ПРОДОЛЖИТЬ").performClick()
+            assertEquals(beforeStatus, activity.status())
+            assertEquals(beforeTiles, activity.board().colors())
+        }
+    }
+
+    @Test fun victoryDoesNotReappearAsUnfinishedAndUnlocksNextMission() {
+        val game = Match3Missions.Game(Match3Missions.levels.first())
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("▶  1.").performClick()
+            while (game.outcome == Match3Missions.Outcome.PLAYING) activity.playHint(game)
+            assertEquals(Match3Missions.Outcome.WON, game.outcome)
+        }
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            assertFalse(controller.get().hasContinue())
+            assertTrue(controller.get().buttonBeginningWith("▶  2.").isEnabled)
+        }
+    }
+}
