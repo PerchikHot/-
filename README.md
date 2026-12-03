@@ -7,6 +7,8 @@ The user's image archive is not committed to this public repository. Only import
 
 Android: under the mode selector, «Три в ряд: миссии» has three color-collection challenges with separate saved unlocks. Existing Endless and Arcade modes keep their settings and scores.
 
+The Android menu's on-screen and system Back buttons return to the prior screen. Returning from the shop restores the prior menu scroll position; rotating the phone preserves the open menu and its back path.
+
 ## Windows preview
 
 GitHub Actions → **Nova Windows EXE** → artifact `NovaGame-Windows-preview`.

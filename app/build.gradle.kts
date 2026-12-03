@@ -6,8 +6,8 @@ android { namespace = "com.perchikhot.novagame"; compileSdk = 35
  buildTypes {
      getByName("debug") {
          if (sideBySide) {
-             applicationIdSuffix = ".match3test"
-             resValue("string", "nova_app_label", "NOVA GAME (миссии)")
+             applicationIdSuffix = ".menutest"
+             resValue("string", "nova_app_label", "NOVA GAME (меню)")
          }
      }
  }

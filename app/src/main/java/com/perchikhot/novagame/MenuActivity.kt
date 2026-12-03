@@ -13,6 +13,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.*
 import java.io.File
+import com.perchikhot.novagame.MenuRoute.Page
 
 class MenuActivity:Activity() {
     private val handler=Handler(Looper.getMainLooper())
@@ -20,7 +21,9 @@ class MenuActivity:Activity() {
     private val previewExecutor=java.util.concurrent.Executors.newFixedThreadPool(2)
     private lateinit var frame:FrameLayout
     private lateinit var background:ImageView
-    private var screenName="start"
+    private var route = MenuRoute()
+    private var menuScroll: ScrollView? = null
+    private var restoringScroll = false
     private var pictureIndex=0
     private var imageRequest=0
     private val prefs by lazy {getSharedPreferences("unlock_shop",MODE_PRIVATE)}
@@ -46,7 +49,7 @@ class MenuActivity:Activity() {
     }
     private val cycle=object:Runnable {
         override fun run() {
-            if(!isFinishing && (screenName=="start" || screenName=="modes")) {
+            if(!isFinishing && (route.current == Page.START || route.current == Page.MODES)) {
                 changeBackground()
                 handler.postDelayed(this,11000)
             }
@@ -55,11 +58,68 @@ class MenuActivity:Activity() {
     override fun onCreate(savedInstanceState:Bundle?) {
         super.onCreate(savedInstanceState)
         ImageLibrary.installBundled(this)
-        showStart()
+        route = MenuRoute.restore(savedInstanceState?.getStringArrayList("nova_menu_pages"),
+            savedInstanceState?.getIntArray("nova_menu_scrolls"))
+        renderPage()
+        if (android.os.Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::returnFromMenuPage
+            )
+        }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        rememberCurrentScroll()
+        val saved = route.snapshot()
+        outState.putStringArrayList("nova_menu_pages", ArrayList(saved.pages))
+        outState.putIntArray("nova_menu_scrolls", saved.scrolls)
+        super.onSaveInstanceState(outState)
+    }
+
+    private fun rememberCurrentScroll() {
+        if (!restoringScroll) menuScroll?.let { route.rememberScroll(it.scrollY) }
+    }
+
+    private fun openMenuPage(page: Page) {
+        rememberCurrentScroll()
+        if (route.open(page)) renderPage()
+    }
+
+    private fun returnFromMenuPage() {
+        if (route.back()) renderPage() else finish()
+    }
+
+    private fun refreshMenuPage() {
+        rememberCurrentScroll()
+        renderPage()
+    }
+
+    private fun renderPage() {
+        when (route.current) {
+            Page.START -> showStart()
+            Page.MODES -> showModes()
+            Page.JOURNEY -> showJourney()
+            Page.PROTOTYPES -> showPrototypes()
+            Page.SHOP -> showShop()
+        }
+        val scroll = menuScroll ?: return
+        val previousY = route.scroll
+        restoringScroll = true
+        // Restore after the new page's ScrollView knows the content height.
+        scroll.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(view: View, left: Int, top: Int, right: Int, bottom: Int,
+                oldLeft: Int, oldTop: Int, oldRight: Int, oldBottom: Int) {
+                view.removeOnLayoutChangeListener(this)
+                if (scroll === menuScroll) {
+                    scroll.scrollTo(0, previousY)
+                    restoringScroll = false
+                }
+            }
+        })
     }
     override fun onResume() {
         super.onResume()
-        if(screenName=="journey") showJourney()
+        if (route.current == Page.JOURNEY) refreshMenuPage()
         handler.removeCallbacks(cycle)
         handler.postDelayed(cycle,11000)
     }
@@ -110,8 +170,7 @@ class MenuActivity:Activity() {
             }
         }
     }
-    private fun setup(name:String) {
-        screenName=name
+    private fun setup() {
         imageRequest++
         frame=FrameLayout(this)
         frame.setBackgroundColor(Color.rgb(10,12,36))
@@ -128,6 +187,7 @@ class MenuActivity:Activity() {
     }
     private fun overlay():LinearLayout {
         val scroll=ScrollView(this).apply {isFillViewport=true}
+        menuScroll = scroll
         frame.addView(scroll,FrameLayout.LayoutParams(-1,-1))
         return LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
@@ -167,14 +227,14 @@ class MenuActivity:Activity() {
         container.addView(item,LinearLayout.LayoutParams(-1,-2).apply {bottomMargin=dp(13)})
     }
     private fun showStart() {
-        setup("start")
+        setup()
         val col=overlay()
         col.addView(View(this),LinearLayout.LayoutParams(1,0,1f))
         text(col,"✦ NOVA GAME ✦",34)
         text(col,"ТВОЯ КОЛЛЕКЦИЯ • ТВОИ ИСТОРИИ",14)
         col.addView(View(this),LinearLayout.LayoutParams(1,dp(45)))
         action(col,"▶  ИГРАТЬ") {
-            showModes()
+            openMenuPage(Page.MODES)
         }
         action(col,"☄  ИСПЫТАНИЕ ДНЯ","Одна раскладка на Android и Windows • награда за победу") {
             if(unlocked().size < 2) {
@@ -184,16 +244,16 @@ class MenuActivity:Activity() {
                     .putExtra("mode","memory").putExtra("daily_today",true))
             }
         }
-        action(col,"🎮  ТРИ ИГРОВЫХ ПРОТОТИПА","Попробуй разные ощущения от игры") {showPrototypes()}
-        action(col,"✦  ПУТЬ КОЛЛЕКЦИОНЕРА","Уровни, звёзды и новые открытия") {showJourney()}
-        action(col,"✦  МАГАЗИН ПЕРСОНАЖЕЙ") {showShop()}
+        action(col,"🎮  ТРИ ИГРОВЫХ ПРОТОТИПА","Попробуй разные ощущения от игры") {openMenuPage(Page.PROTOTYPES)}
+        action(col,"✦  ПУТЬ КОЛЛЕКЦИОНЕРА","Уровни, звёзды и новые открытия") {openMenuPage(Page.JOURNEY)}
+        action(col,"✦  МАГАЗИН ПЕРСОНАЖЕЙ") {openMenuPage(Page.SHOP)}
         action(col,"⚙  КОЛЛЕКЦИИ") {startActivity(Intent(this,FolderSettingsActivity::class.java))}
         action(col,"⏻  ВЫХОД") {finishAffinity()}
         col.addView(View(this),LinearLayout.LayoutParams(1,0,1f))
         text(col,"Фон меняется из открытых изображений",12)
     }
     private fun showPrototypes() {
-        setup("prototypes")
+        setup()
         val col=overlay()
         text(col,"ИСПЫТАТЕЛЬНАЯ ЛАБОРАТОРИЯ",27)
         text(col,"Три подхода к NOVA GAME. Попробуй каждый и выбери самый интересный.",16)
@@ -206,10 +266,10 @@ class MenuActivity:Activity() {
         action(col,"✦ ОТКРЫТИЕ: ТРИ ЗВЕЗДЫ","Девять попыток, награда и изображение") {
             startActivity(Intent(this,MainActivity::class.java).putExtra("mode","reveal").putExtra("prototype","discovery"))
         }
-        action(col,"← НАЗАД") {showStart()}
+        action(col,"← НАЗАД") {returnFromMenuPage()}
     }
     private fun showJourney() {
-        setup("journey")
+        setup()
         val col=overlay()
         text(col,"✦ ПУТЬ КОЛЛЕКЦИОНЕРА",28)
         val wins=getSharedPreferences("progress",MODE_PRIVATE).getInt("wins",0)
@@ -247,11 +307,11 @@ class MenuActivity:Activity() {
                 } else if(!available) Toast.makeText(this,"Сначала пройди уровень ${wins+1}",Toast.LENGTH_SHORT).show()
             }
         }
-        action(col,"★ МАГАЗИН НАГРАД","Обменяй очки на изображения") {showShop()}
-        action(col,"← НАЗАД") {showStart()}
+        action(col,"★ МАГАЗИН НАГРАД","Обменяй очки на изображения") {openMenuPage(Page.SHOP)}
+        action(col,"← НАЗАД") {returnFromMenuPage()}
     }
     private fun showModes() {
-        setup("modes")
+        setup()
         val col=overlay()
         text(col,"ВЫБЕРИ РЕЖИМ",28)
         col.addView(View(this),LinearLayout.LayoutParams(1,dp(30)))
@@ -289,17 +349,17 @@ class MenuActivity:Activity() {
                 startActivity(Intent(this,MainActivity::class.java).putExtra("mode",mode))
             }
         }
-        action(col,"★  МАГАЗИН ПЕРСОНАЖЕЙ") {showShop()}
+        action(col,"★  МАГАЗИН ПЕРСОНАЖЕЙ") {openMenuPage(Page.SHOP)}
         action(col,"🖼  ГАЛЕРЕЯ") {startActivity(Intent(this,GalleryActivity::class.java))}
-        action(col,"←  НАЗАД") {showStart()}
+        action(col,"←  НАЗАД") {returnFromMenuPage()}
     }
     private fun showShop() {
-        setup("shop")
+        setup()
         val col=overlay()
         text(col,"МАГАЗИН ПЕРСОНАЖЕЙ",26)
         val points=getSharedPreferences("MainActivity",MODE_PRIVATE).getInt("score",0)
         text(col,"★ $points очков • Открой фото для фонов и игр",16)
-        action(col,"←  НАЗАД") {showStart()}
+        action(col,"←  НАЗАД") {returnFromMenuPage()}
         val files=ImageLibrary.imported(this)
         if(files.isEmpty()) {
             text(col,"Сначала импортируй ZIP через «Коллекции».",17)
@@ -321,7 +381,7 @@ class MenuActivity:Activity() {
                     previewExecutor.execute {
                         val thumbnail=ImageSampling.decodePreview(file,320)
                         runOnUiThread {
-                            if(!isFinishing && !isDestroyed && screenName=="shop" && thumbnail!=null)
+                            if(!isFinishing && !isDestroyed && route.current == Page.SHOP && thumbnail!=null)
                                 setImageBitmap(thumbnail)
                         }
                     }
@@ -341,7 +401,7 @@ class MenuActivity:Activity() {
                     if(current>=cost) {
                         wallet.edit().putInt("score",current-cost).apply()
                         prefs.edit().putBoolean("image_$index",true).apply()
-                        showShop()
+                        refreshMenuPage()
                     } else Toast.makeText(this,"Недостаточно очков",Toast.LENGTH_SHORT).show()
                 }
             }
@@ -352,6 +412,6 @@ class MenuActivity:Activity() {
     }
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
-        when(screenName) {"start"->finish(); "shop"->showStart(); else->showStart()}
+        returnFromMenuPage()
     }
 }
