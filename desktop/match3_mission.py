@@ -1,4 +1,4 @@
-"""One offline 6×6 Windows Match-3 mission; no profile or UI writes."""
+"""Offline 6×6 Windows Match-3 campaign engine; no profile or UI writes."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -50,15 +50,37 @@ class Move:
     shuffled: bool = False
 
 
-class Match3Mission:
-    """Кристальный маяк: collect 12 blue diamonds in nine accepted moves."""
 
-    def __init__(self, *, seed=6, moves=9, goal=12, board=None):
-        if type(moves) is not int or type(goal) is not int or moves < 1 or goal < 1:
-            raise ValueError("Mission limits must be positive integers")
-        self._rng = random.Random(seed)
-        self.moves_left, self.goal = moves, goal
-        self.collected = 0
+@dataclass(frozen=True)
+class Mission:
+    title: str
+    moves: int
+    goals: tuple[tuple[int, int], ...]
+    seed: int
+
+
+MISSIONS = (
+    Mission("Кристальный маяк", 9, ((0, 12),), 6),
+    Mission("Двойная орбита", 12, ((1, 12), (3, 12)), 9151),
+    Mission("Звёздный разлом", 14, ((0, 14), (2, 14), (4, 14)), 33),
+)
+
+
+class Match3Mission:
+    """A single attempt, using the specified goals and turn limit."""
+
+    def __init__(self, *, mission=MISSIONS[0], seed=None, moves=None, goal=None, board=None):
+        moves = mission.moves if moves is None else moves
+        goals = mission.goals if goal is None else ((BLUE, goal),)
+        if (type(moves) is not int or moves < 1 or not goals or
+                any(type(color) is not int or not 0 <= color < COLORS or
+                    type(target) is not int or target < 1 for color, target in goals)):
+            raise ValueError("Mission limits and goals must be valid")
+        self._rng = random.Random(mission.seed if seed is None else seed)
+        self.moves_left = moves
+        self.goal = goals[0][1]
+        self._goals = goals
+        self._totals = [0] * COLORS
         self.outcome = "playing"
         if board is None:
             self._board = self._fresh_board()
@@ -72,6 +94,14 @@ class Match3Mission:
     @property
     def board(self) -> tuple[int, ...]:
         return tuple(self._board)
+
+    @property
+    def collected(self) -> int:
+        return self._totals[BLUE]
+
+    @property
+    def goal_progress(self) -> tuple[tuple[int, int, int], ...]:
+        return tuple((color, self._totals[color], target) for color, target in self._goals)
 
     def _fresh_board(self) -> list[int]:
         for _ in range(32):
@@ -90,10 +120,13 @@ class Match3Mission:
     def hint(self) -> tuple[int, int] | None:
         if self.outcome != "playing":
             return None
-        left = max(0, self.goal - self.collected)
-        choice = max(_candidates(self._board),
-                     key=lambda pair: (min(pair[2].count(BLUE), left), len(pair[2])),
-                     default=None)
+        def score(pair):
+            stones = pair[2]
+            immediate = sum(min(stones.count(color), max(0, target - self._totals[color]))
+                            for color, target in self._goals)
+            return immediate, len(stones)
+
+        choice = max(_candidates(self._board), key=score, default=None)
         return choice[:2] if choice is not None else None
 
     def play(self, a: int, b: int) -> Move:
@@ -107,7 +140,8 @@ class Match3Mission:
         self.moves_left -= 1
         waves = 0
         while matched and waves < 24:
-            self.collected += sum(self._board[i] == BLUE for i in matched)
+            for i in matched:
+                self._totals[self._board[i]] += 1
             for col in range(SIDE):
                 survivors = [self._board[row * SIDE + col] for row in range(SIDE)
                              if row * SIDE + col not in matched]
@@ -116,7 +150,7 @@ class Match3Mission:
                     self._board[row * SIDE + col] = tile
             waves += 1
             matched = find_matches(self._board)
-        if self.collected >= self.goal:
+        if all(self._totals[color] >= target for color, target in self._goals):
             self.outcome = "won"
         elif self.moves_left == 0:
             self.outcome = "lost"
