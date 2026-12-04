@@ -753,7 +753,12 @@ class NovaDesktop(tk.Tk):
                              fg=TEXT, activeforeground=TEXT, disabledforeground=TEXT,
                              cursor="hand2", command=lambda i=index: self._match3_select(i))
             tile.grid(row=index // MATCH3_SIDE, column=index % MATCH3_SIDE, padx=2, pady=2)
+            for key in ("Left", "Right", "Up", "Down"):
+                tile.bind(f"<{key}>", lambda event, i=index: self._match3_navigate(i, event.keysym))
+            for key in ("Return", "space"):
+                tile.bind(f"<{key}>", lambda _event, i=index: self._match3_keyboard_select(i))
             self.match3_tiles.append(tile)
+        self._label(self.content, "Стрелки — перемещение • Enter или пробел — выбрать", 10).pack()
         tools = tk.Frame(self.content, bg=BACKGROUND)
         tools.pack()
         self.match3_hint_button = self._button(tools, "ПОДСКАЗКА", self._match3_hint)
@@ -797,7 +802,24 @@ class NovaDesktop(tk.Tk):
                 text=symbols[color], bg=colors[color], activebackground=colors[color],
                 relief="solid" if chosen else "flat",
                 highlightthickness=2, highlightbackground=ACCENT if chosen else BACKGROUND,
+                highlightcolor="#FFFFFF",
                 state=tk.NORMAL if playing else tk.DISABLED)
+
+    def _match3_navigate(self, index, key):
+        if self.match3_game.outcome != "playing":
+            return "break"
+        dx, dy = {"Left": (-1, 0), "Right": (1, 0), "Up": (0, -1),
+                  "Down": (0, 1)}[key]
+        row, column = divmod(index, MATCH3_SIDE)
+        row = min(MATCH3_SIDE - 1, max(0, row + dy))
+        column = min(MATCH3_SIDE - 1, max(0, column + dx))
+        self.match3_tiles[row * MATCH3_SIDE + column].focus_set()
+        return "break"
+
+    def _match3_keyboard_select(self, index):
+        self._match3_select(index)
+        # Prevent Tk's built-in space handler from selecting a second time.
+        return "break"
 
     def _match3_select(self, index):
         if self.match3_game.outcome != "playing":
