@@ -139,6 +139,36 @@ class Match3MissionUITest(unittest.TestCase):
             finally:
                 app.destroy()
 
+    def test_match3_keyboard_moves_focus_without_spending_a_turn(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                button(app, "1. Кристальный маяк").invoke()
+                tiles = app.match3_tiles
+                for key in ("<Left>", "<Right>", "<Up>", "<Down>", "<Return>", "<space>"):
+                    self.assertTrue(tiles[0].bind(key))
+                with patch.object(tiles[0], "focus_set") as focus:
+                    self.assertEqual(app._match3_navigate(0, "Left"), "break")
+                    focus.assert_called_once()
+                with patch.object(tiles[6], "focus_set") as focus:
+                    self.assertEqual(app._match3_navigate(0, "Down"), "break")
+                    focus.assert_called_once()
+                left = app.match3_game.moves_left
+                first, second = app.match3_game.hint()
+                self.assertEqual(app._match3_keyboard_select(first), "break")
+                self.assertEqual(app.match3_game.moves_left, left)
+                self.assertEqual(app._match3_keyboard_select(second), "break")
+                self.assertEqual(app.match3_game.moves_left, left - 1)
+                self.assertIsNone(app.match3_selected)
+            finally:
+                app.destroy()
+
     def test_menu_starts_mission_and_other_modes_keep_their_controls(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
