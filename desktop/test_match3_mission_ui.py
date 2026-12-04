@@ -4,6 +4,7 @@ import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import nova_desktop
@@ -166,6 +167,52 @@ class Match3MissionUITest(unittest.TestCase):
                 self.assertEqual(app._match3_keyboard_select(second), "break")
                 self.assertEqual(app.match3_game.moves_left, left - 1)
                 self.assertIsNone(app.match3_selected)
+            finally:
+                app.destroy()
+
+    def test_drag_spends_one_move_and_outside_release_leaves_the_attempt_alone(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                button(app, "1. Кристальный маяк").invoke()
+                tiles = app.match3_tiles
+                first, second = app.match3_game.hint()
+                self.assertTrue(tiles[first].bind("<ButtonPress-1>"))
+                self.assertTrue(tiles[first].bind("<ButtonRelease-1>"))
+
+                def gesture(start, target):
+                    event = SimpleNamespace(widget=tiles[start], x_root=100, y_root=200)
+                    self.assertEqual(app._match3_pointer_press(event, start), "break")
+                    with patch.object(app, "winfo_containing", return_value=target) as hit:
+                        self.assertEqual(app._match3_pointer_release(event), "break")
+                        hit.assert_called_once_with(100, 200)
+
+                before = app.match3_game.moves_left
+                gesture(first, None)
+                gesture(0, tiles[-1])
+                self.assertEqual(app.match3_game.moves_left, before)
+                self.assertIsNone(app.match3_selected)
+                self.assertFalse((Path(directory) / "match3_current_attempt.json").exists())
+
+                # Ordinary clicks still select/deselect a tile, without a move.
+                gesture(first, tiles[first])
+                self.assertEqual(app.match3_selected, first)
+                gesture(first, tiles[first])
+                self.assertIsNone(app.match3_selected)
+                self.assertEqual(app.match3_game.moves_left, before)
+
+                gesture(first, tiles[second])
+                self.assertEqual(app.match3_game.moves_left, before - 1)
+                self.assertEqual(len(app.match3_game.replay_checkpoint()), 1)
+                self.assertTrue((Path(directory) / "match3_current_attempt.json").is_file())
+                self.assertIsNone(app.match3_selected)
+                self.assertIsNone(app.match3_pointer_origin)
             finally:
                 app.destroy()
 
