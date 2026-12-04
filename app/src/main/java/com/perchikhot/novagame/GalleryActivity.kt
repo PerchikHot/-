@@ -1,6 +1,8 @@
 package com.perchikhot.novagame
 
 import android.app.Activity
+import android.app.Dialog
+import android.graphics.Bitmap
 import android.content.Intent
 import android.os.Bundle
 import android.net.Uri
@@ -14,7 +16,7 @@ class GalleryActivity : Activity() {
     private lateinit var list: LinearLayout
     private var visibleCount=24
     private var savedVisibleCount=50
-    private var fullscreenOpen=false
+    private var photoDialog: Dialog? = null
     private var favoritesOnly=false
     private val favoritePrefs by lazy { getSharedPreferences("gallery_favorites", MODE_PRIVATE) }
     private fun isFavorite(key:String):Boolean = favoritePrefs.getBoolean(key,false)
@@ -61,11 +63,34 @@ class GalleryActivity : Activity() {
             }
         } catch (_:Exception) { null }
 
+    /** The gallery stays attached beneath the viewer. Dismissing does not
+     * recreate its scroll view or decode the already-visible thumbnails. */
+    private fun showPhoto(bitmap: Bitmap?) {
+        if (bitmap == null) {
+            Toast.makeText(this, "Изображение недоступно", Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (isFinishing || isDestroyed || photoDialog != null) return
+        val dialog = Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen)
+        val photo = ImageView(this).apply {
+            tag = "gallery-fullscreen-photo"
+            contentDescription = "Закрыть полноэкранное фото"
+            setBackgroundColor(Color.BLACK)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setImageBitmap(bitmap)
+            setOnClickListener { dialog.dismiss() }
+        }
+        dialog.setContentView(photo)
+        dialog.setOnDismissListener { if (photoDialog === dialog) photoDialog = null }
+        photoDialog = dialog
+        dialog.show()
+        dialog.window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+    }
+
     private fun saved(): MutableList<String> = prefs.getString("uris","")!!.split("\n").filter { it.isNotBlank() }.toMutableList()
     private fun save(items:List<String>) { prefs.edit().putString("uris",items.joinToString("\n")).apply() }
     override fun onCreate(savedInstanceState:Bundle?) { super.onCreate(savedInstanceState); draw() }
     private fun draw() {
-        fullscreenOpen=false
         val scroll=ScrollView(this).apply { setBackgroundColor(Color.rgb(9,17,39)) }
         list=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(18,20,18,20) }
         scroll.addView(list);setContentView(scroll)
@@ -92,18 +117,7 @@ class GalleryActivity : Activity() {
                     // Try other images instead of failing on the first random pick.
                     val bitmap=candidates.shuffled().asSequence()
                         .mapNotNull { sampledImage(it,4) }.firstOrNull()
-                    if (bitmap==null) {
-                        Toast.makeText(this@GalleryActivity,"Изображение недоступно",Toast.LENGTH_SHORT).show()
-                    } else {
-                        val full=ImageView(this@GalleryActivity).apply {
-                            setBackgroundColor(Color.BLACK)
-                            scaleType=ImageView.ScaleType.FIT_CENTER
-                            setImageBitmap(bitmap)
-                            setOnClickListener { draw() }
-                        }
-                        fullscreenOpen=true
-                        setContentView(full)
-                    }
+                    showPhoto(bitmap)
                 }
             })
         }
@@ -147,15 +161,7 @@ class GalleryActivity : Activity() {
                     val photo=ImageView(this).apply {
                         scaleType=ImageView.ScaleType.CENTER_CROP
                         setImageBitmap(sampledFile(file,8))
-                        setOnClickListener {
-                            val full=ImageView(this@GalleryActivity).apply {
-                                setBackgroundColor(Color.BLACK);scaleType=ImageView.ScaleType.FIT_CENTER
-                                setImageBitmap(sampledFile(file,2))
-                                setOnClickListener {draw()}
-                            }
-                            fullscreenOpen=true
-                            setContentView(full)
-                        }
+                        setOnClickListener { showPhoto(sampledFile(file,2)) }
                     }
                     gallery.addView(photo,LinearLayout.LayoutParams(-1,260))
                     gallery.addView(Button(this).apply {
@@ -231,14 +237,7 @@ class GalleryActivity : Activity() {
                 scaleType=ImageView.ScaleType.CENTER_CROP
                 val preview=sampledImage(uri,8)
                 if(preview!=null) setImageBitmap(preview) else setImageResource(android.R.drawable.ic_menu_report_image)
-                setOnClickListener {
-                    val view=ImageView(this@GalleryActivity).apply {setBackgroundColor(Color.BLACK);scaleType=ImageView.ScaleType.FIT_CENTER
-                        val preview=sampledImage(uri,2)
-                        if(preview!=null) setImageBitmap(preview) else setImageResource(android.R.drawable.ic_menu_report_image)}
-                    fullscreenOpen=true
-                    setContentView(view)
-                    view.setOnClickListener {draw()}
-                }
+                setOnClickListener { showPhoto(sampledImage(uri,2)) }
             }
             row.addView(image)
             row.addView(Button(this).apply {
@@ -287,8 +286,9 @@ class GalleryActivity : Activity() {
                 Toast.LENGTH_LONG).show()
         }
     }
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed(){
-        if(fullscreenOpen) draw() else super.onBackPressed()
+    override fun onDestroy() {
+        photoDialog?.dismiss()
+        photoDialog = null
+        super.onDestroy()
     }
 }
