@@ -1,0 +1,59 @@
+name: Nova Game Android gallery return preview
+on:
+  push:
+    branches: [dot/nova-gallery-return-dec04]
+concurrency:
+  group: nova-android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+jobs:
+  build:
+    if: github.repository == 'PerchikHot/-' && github.ref == 'refs/heads/dot/nova-gallery-return-dec04'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Configure Android SDK
+        run: |
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          if [ ! -x "$SDKMANAGER" ]; then
+            SDKMANAGER=$(find "$ANDROID_SDK_ROOT/cmdline-tools" -type f -name sdkmanager | head -n 1)
+          fi
+          test -n "$SDKMANAGER" && test -x "$SDKMANAGER"
+          yes | "$SDKMANAGER" --licenses > /dev/null || true
+          "$SDKMANAGER" "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Generate and verify Veyrion launcher icons
+        run: |
+          python3 -m pip install --quiet Pillow
+          python3 tools/build_icons.py
+          python3 tools/build_icons.py --verify
+      - name: Run gallery dialog and other Android unit tests
+        run: gradle testDebugUnitTest --no-daemon
+      - run: gradle assembleDebug --no-daemon
+      - name: Verify separate APK package, label, icons and signature
+        run: |
+          test -s app/build/outputs/apk/debug/app-debug.apk
+          unzip -l app/build/outputs/apk/debug/app-debug.apk | grep -E 'res/mipmap-[^/]+/ic_launcher[^/]*\.png'
+          tools="$ANDROID_SDK_ROOT/build-tools/35.0.0"
+          "$tools/apksigner" verify --verbose app/build/outputs/apk/debug/app-debug.apk
+          "$tools/aapt" dump badging app/build/outputs/apk/debug/app-debug.apk > badging.txt
+          grep -F "package: name='com.perchikhot.novagame.galleryreturntest'" badging.txt
+          grep -F "application-label:'NOVA GAME Gallery Test'" badging.txt
+          cp app/build/outputs/apk/debug/app-debug.apk NovaGame-Android-Gallery-Return-Test.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaGame-Android-Gallery-Return-Test
+          path: NovaGame-Android-Gallery-Return-Test.apk
+          if-no-files-found: error
+          retention-days: 14
