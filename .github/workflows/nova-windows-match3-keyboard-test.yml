@@ -1,0 +1,45 @@
+name: Nova Game Windows Match-3 keyboard test
+on:
+  push:
+    branches: [feat/nova-windows-match3-keyboard-dec04]
+permissions:
+  contents: read
+jobs:
+  windows-test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check pillow pyinstaller pefile
+      - name: Validate the Windows app and isolated mission
+        run: python -m unittest discover -s desktop -p "test_*.py" -v
+      - name: Package test EXE with separate local profile
+        shell: pwsh
+        run: |
+          python tools/build_icons.py
+          python tools/build_icons.py --verify
+          @'
+          import os
+          from pathlib import Path
+          import nova_desktop
+
+          if __name__ == "__main__":
+              profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "NovaGame-Windows-Match3-Keyboard-Test"
+              nova_desktop.default_stats_path = lambda: profile / "memory_stats.json"
+              nova_desktop.favorites_file = lambda: profile / "gallery_favorites.json"
+              nova_desktop.NovaDesktop().mainloop()
+          '@ | Set-Content -Encoding utf8 desktop/nova_match3_test_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --icon assets/NovaGame.ico --name NovaGame-Windows-Match3-Keyboard-Test desktop/nova_match3_test_entry.py
+          python -c "import pefile; p=pefile.PE(r'dist/NovaGame-Windows-Match3-Keyboard-Test.exe'); assert p.FILE_HEADER.Machine == 0x8664; assert any(x.id == 14 for x in p.DIRECTORY_ENTRY_RESOURCE.entries)"
+          Get-FileHash dist/NovaGame-Windows-Match3-Keyboard-Test.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaGame-Windows-Match3-Keyboard-Test
+          path: dist/NovaGame-Windows-Match3-Keyboard-Test.exe
+          if-no-files-found: error
+          retention-days: 14
