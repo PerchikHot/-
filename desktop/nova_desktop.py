@@ -740,6 +740,7 @@ class NovaDesktop(tk.Tk):
             return
         self.match3_selected = None
         self.match3_hint_tiles = ()
+        self.match3_pointer_origin = None
         mission = MISSIONS[self.match3_index]
         self._label(self.content, mission.title.upper(), 21).pack(pady=(3, 4))
         self.match3_goal = self._label(self.content, "", 13)
@@ -757,7 +758,10 @@ class NovaDesktop(tk.Tk):
                 tile.bind(f"<{key}>", lambda event, i=index: self._match3_navigate(i, event.keysym))
             for key in ("Return", "space"):
                 tile.bind(f"<{key}>", lambda _event, i=index: self._match3_keyboard_select(i))
+            tile.bind("<ButtonPress-1>", lambda event, i=index: self._match3_pointer_press(event, i))
+            tile.bind("<ButtonRelease-1>", self._match3_pointer_release)
             self.match3_tiles.append(tile)
+        self._label(self.content, "Перетащи соседний камень или выбери два кликами", 10).pack()
         self._label(self.content, "Стрелки — перемещение • Enter или пробел — выбрать", 10).pack()
         tools = tk.Frame(self.content, bg=BACKGROUND)
         tools.pack()
@@ -821,6 +825,32 @@ class NovaDesktop(tk.Tk):
         # Prevent Tk's built-in space handler from selecting a second time.
         return "break"
 
+    def _match3_pointer_press(self, event, index):
+        if self.match3_game.outcome == "playing":
+            self.match3_pointer_origin = index
+            event.widget.focus_set()
+        return "break"
+
+    def _match3_pointer_release(self, event):
+        # Tk delivers the release to the original button after a drag. Look
+        # up the widget under the actual pointer without relying on that grab.
+        origin, self.match3_pointer_origin = self.match3_pointer_origin, None
+        if origin is None or self.match3_game.outcome != "playing":
+            return "break"
+        target_widget = self.winfo_containing(event.x_root, event.y_root)
+        if target_widget not in self.match3_tiles:
+            return "break"
+        target = self.match3_tiles.index(target_widget)
+        if target == origin:
+            self._match3_select(target)
+        elif (abs(origin // MATCH3_SIDE - target // MATCH3_SIDE) +
+              abs(origin % MATCH3_SIDE - target % MATCH3_SIDE) == 1):
+            self.match3_selected = origin
+            self._match3_select(target)
+            self.match3_tiles[target].focus_set()
+        # Do not also invoke Tk's default Button release handler.
+        return "break"
+
     def _match3_select(self, index):
         if self.match3_game.outcome != "playing":
             return
@@ -875,6 +905,7 @@ class NovaDesktop(tk.Tk):
         self.match3_checkpoint_failed = False
         self.match3_selected = None
         self.match3_hint_tiles = ()
+        self.match3_pointer_origin = None
         self._match3_render()
 
     def _load_reaction_best(self):
