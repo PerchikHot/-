@@ -7,9 +7,8 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.ScrollView
-import java.awt.image.BufferedImage
 import java.io.File
-import javax.imageio.ImageIO
+import java.util.Base64
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -36,9 +35,10 @@ class GalleryReturnTest {
         val context = RuntimeEnvironment.getApplication()
         val store = File(context.filesDir, "imported_images").apply { mkdirs() }
         val groups = context.getSharedPreferences("image_groups", Context.MODE_PRIVATE).edit()
+        val syntheticPng = Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAAAAADhZOFXAAAAU0lEQVR4AQFIALf/AKCgoKCgoKCgAKCgoKCgoKCgAKCgoKCgoKCgAKCgoKCgoKCgAKCgoKCgoKCgAKCgoKCgoKCgAKCgoKCgoKCgAKCgoKCgoKCgoJMoAVZ0MgMAAAAASUVORK5CYII=")
         repeat(25) { number ->
             val file = File(store, "image_%05d.png".format(number))
-            assertTrue(ImageIO.write(BufferedImage(32, 32, BufferedImage.TYPE_INT_RGB), "png", file))
+            file.writeBytes(syntheticPng)
             groups.putString(file.name, "Тестовые изображения")
         }
         assertTrue(groups.commit())
