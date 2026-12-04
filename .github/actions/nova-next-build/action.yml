@@ -1,0 +1,36 @@
+name: Build unsigned Nova Next APK
+description: Build without any signing secrets in Gradle's environment
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v4
+      with:
+        distribution: temurin
+        java-version: '17'
+    - uses: gradle/actions/setup-gradle@v4
+      with:
+        gradle-version: '8.9'
+        cache-disabled: true
+    - name: Configure Android SDK 35
+      shell: bash
+      run: |
+        sdk="${ANDROID_SDK_ROOT:-$ANDROID_HOME}"
+        manager="$sdk/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -x "$manager" ]; then
+          manager=$(find "$sdk/cmdline-tools" -type f -name sdkmanager | head -n 1)
+        fi
+        test -n "$manager" && test -x "$manager"
+        yes | "$manager" --licenses > /dev/null || true
+        "$manager" 'platforms;android-35' 'build-tools;35.0.0'
+        echo "NOVA_ANDROID_TOOLS=$sdk/build-tools/35.0.0" >> "$GITHUB_ENV"
+    - name: Generate and check launcher icons
+      shell: bash
+      run: |
+        python3 -m pip install --quiet Pillow
+        python3 tools/build_icons.py
+        python3 tools/build_icons.py --verify
+    - name: Test and build the separate release package unsigned
+      shell: bash
+      run: |
+        gradle -PnovaNewSigning=true testDebugUnitTest assembleRelease --no-daemon
+        test -s app/build/outputs/apk/release/app-release-unsigned.apk

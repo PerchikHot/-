@@ -1,0 +1,85 @@
+name: Nova Android Next isolated signing
+on:
+  push:
+    branches: [prep/nova-android-new-signing-20261204]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nova-android-next-candidate
+  cancel-in-progress: false
+
+jobs:
+  signing-self-test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run fail-closed signing policy tests
+        run: PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -s tools -p test_nova_next_signing.py
+      - uses: ./.github/actions/nova-next-build
+      - name: Exercise real APK signing with a disposable synthetic JKS
+        shell: bash
+        run: |
+          umask 077
+          temp=$(mktemp -d "$RUNNER_TEMP/nova-next-test.XXXXXXXX")
+          trap 'rm -rf -- "$temp"' EXIT
+          password=$(openssl rand -hex 20)
+          echo "::add-mask::$password"
+          keytool -genkeypair -alias synthetic-nova-only -keyalg RSA -keysize 2048 \
+            -dname "CN=Nova Next CI Test Only" -validity 2 -keystore "$temp/temporary.jks" \
+            -storetype JKS -storepass "$password" -keypass "$password" >/dev/null 2>&1
+          export NOVA_NEXT_KEYSTORE_BASE64=$(base64 -w0 "$temp/temporary.jks")
+          echo "::add-mask::$NOVA_NEXT_KEYSTORE_BASE64"
+          export NOVA_NEXT_KEYSTORE_PASSWORD="$password" NOVA_NEXT_KEY_PASSWORD="$password"
+          export NOVA_NEXT_KEY_ALIAS=synthetic-nova-only NOVA_NEXT_LAST_PUBLISHED_VERSION_CODE=0
+          export NOVA_NEXT_CERT_SHA256=$(
+            keytool -exportcert -alias synthetic-nova-only -keystore "$temp/temporary.jks" \
+              -storepass "$password" 2>/dev/null | sha256sum | cut -d' ' -f1
+          )
+          unsigned=app/build/outputs/apk/release/app-release-unsigned.apk
+          if env -u NOVA_NEXT_CERT_SHA256 python3 tools/nova_next_signing.py "$NOVA_ANDROID_TOOLS" "$unsigned" "$temp/rejected.apk"; then exit 1; fi
+          if NOVA_NEXT_CERT_SHA256=$(printf '%064d' 0) python3 tools/nova_next_signing.py "$NOVA_ANDROID_TOOLS" "$unsigned" "$temp/rejected.apk"; then exit 1; fi
+          test ! -e "$temp/rejected.apk"
+          python3 tools/nova_next_signing.py "$NOVA_ANDROID_TOOLS" "$unsigned" "$temp/valid.apk"
+          test -s "$temp/valid.apk"
+  signed-candidate:
+    # Explicit operator opt-in plus an isolated environment with its own approval policy.
+    if: github.ref == 'refs/heads/prep/nova-android-new-signing-20261204' && vars.NOVA_NEXT_SIGNING_ENABLED == 'true'
+    needs: signing-self-test
+    environment: nova-android-new-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nova-next-build
+      - name: Sign and independently verify the Next candidate
+        env:
+          NOVA_NEXT_KEYSTORE_BASE64: ${{ secrets.NOVA_NEXT_KEYSTORE_BASE64 }}
+          NOVA_NEXT_KEYSTORE_PASSWORD: ${{ secrets.NOVA_NEXT_KEYSTORE_PASSWORD }}
+          NOVA_NEXT_KEY_ALIAS: ${{ secrets.NOVA_NEXT_KEY_ALIAS }}
+          NOVA_NEXT_KEY_PASSWORD: ${{ secrets.NOVA_NEXT_KEY_PASSWORD }}
+          NOVA_NEXT_CERT_SHA256: ${{ vars.NOVA_NEXT_CERT_SHA256 }}
+          NOVA_NEXT_LAST_PUBLISHED_VERSION_CODE: ${{ vars.NOVA_NEXT_LAST_PUBLISHED_VERSION_CODE }}
+        shell: bash
+        run: |
+          mkdir -p verified-next
+          python3 tools/nova_next_signing.py "$NOVA_ANDROID_TOOLS" \
+            app/build/outputs/apk/release/app-release-unsigned.apk verified-next/NovaGame-Android-Next.apk
+          cd verified-next
+          sha256sum NovaGame-Android-Next.apk > SHA256SUMS.txt
+          printf '%s\n' "$GITHUB_SHA" > SOURCE-COMMIT.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaGame-Android-Next-signed-candidate
+          path: |
+            verified-next/NovaGame-Android-Next.apk
+            verified-next/SHA256SUMS.txt
+            verified-next/SOURCE-COMMIT.txt
+          if-no-files-found: error
+          retention-days: 14
