@@ -60,6 +60,10 @@ class MainActivity : Activity() {
             }
             "match3" -> match3()
             "match3_missions" -> {
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
+                    onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                        android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::leaveMissionScreen)
+                }
                 if (!restoreMatch3Mission(savedInstanceState)) match3MissionMenu()
             }
             "differences" -> differences()
@@ -891,7 +895,9 @@ class MainActivity : Activity() {
     }
 
     private fun confirmDiscardMission(title: String, proceed: () -> Unit) {
-        if (missionCheckpoint.load() == null) {
+        val live = missionAttempt?.second
+        val hasLiveMoves = live?.outcome == Match3Missions.Outcome.PLAYING && live.movesUsed > 0
+        if (!hasLiveMoves && missionCheckpoint.load() == null) {
             proceed()
             return
         }
@@ -904,6 +910,28 @@ class MainActivity : Activity() {
                 else Toast.makeText(this, "Не удалось сбросить сохранённую попытку.", Toast.LENGTH_LONG).show()
             }
             .show()
+    }
+
+    private fun leaveMissionScreen() {
+        val current = missionAttempt
+        if (current == null) {
+            finish()
+            return
+        }
+        val (index, game) = current
+        val ready = when {
+            game.outcome == Match3Missions.Outcome.PLAYING && game.movesUsed > 0 ->
+                missionCheckpoint.save(index, game)
+            game.outcome != Match3Missions.Outcome.PLAYING && missionCheckpoint.load() != null ->
+                missionCheckpoint.clear()
+            else -> true
+        }
+        if (!ready) {
+            Toast.makeText(this, "Не удалось сохранить выход. Миссия остаётся открытой.",
+                Toast.LENGTH_LONG).show()
+            return
+        }
+        match3MissionMenu()
     }
 
     private fun match3MissionMenu() {
@@ -1059,9 +1087,7 @@ class MainActivity : Activity() {
         add("↻ НАЧАТЬ ЗАНОВО") {
             confirmDiscardMission("Начать миссию заново?") { match3Mission(index) }
         }
-        add("← К СПИСКУ МИССИЙ") {
-            confirmDiscardMission("Завершить текущую попытку?") { match3MissionMenu() }
-        }
+        add("← СОХРАНИТЬ И К СПИСКУ МИССИЙ", ::leaveMissionScreen)
         val completed = missionProgress().getInt("completed", 0)
         if (game.outcome == Match3Missions.Outcome.WON &&
             index < Match3Missions.levels.lastIndex && completed > index)
@@ -1495,5 +1521,5 @@ class MainActivity : Activity() {
         startActivity(android.content.Intent(this, GalleryActivity::class.java))
     }
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { finish() }
+    override fun onBackPressed() { leaveMissionScreen() }
 }
