@@ -882,6 +882,10 @@ class MainActivity : Activity() {
     private val missionColors = listOf(0xFF2852A0, 0xFF6B36A8, 0xFF1F6B81, 0xFF8E5A22, 0xFF96345D)
 
     private fun missionProgress() = getSharedPreferences("match3_missions_v1", MODE_PRIVATE)
+    private fun missionRecordKey(index: Int) = "best_accepted_swaps_${Match3Missions.levels[index].seed}"
+    private fun missionRecord(index: Int): Int? =
+        (missionProgress().all[missionRecordKey(index)] as? Int)
+            ?.takeIf { it in 1..Match3Missions.levels[index].moves }
     private val missionCheckpoint by lazy {
         Match3MissionCheckpoint(File(noBackupFilesDir, Match3MissionCheckpoint.FILE_NAME))
     }
@@ -920,7 +924,9 @@ class MainActivity : Activity() {
         levels.forEachIndexed { i, level ->
             val goals = level.goals.entries.joinToString("   ") { (stone, amount) -> "${missionIcons[stone]} ×$amount" }
             val state = when { i < completed -> "✓"; i == completed -> "▶"; else -> "🔒" }
-            root.addView(button("$state  ${i+1}. ${level.title}\n$goals • ${level.moves} ходов") {
+            val best = if (i < completed) missionRecord(i) else null
+            val record = if (best != null) "\nРекорд: $best ход." else ""
+            root.addView(button("$state  ${i+1}. ${level.title}\n$goals • ${level.moves} ходов$record") {
                 if (unfinished != null) confirmDiscardMission("Начать новую попытку?") { match3Mission(i) }
                 else match3Mission(i)
             }.apply { isEnabled = i <= completed; alpha = if (isEnabled) 1f else .58f })
@@ -971,6 +977,10 @@ class MainActivity : Activity() {
                 ).apply { width=0; height=0; setMargins(dp(2),dp(2),dp(2),dp(2)) })
             }
         }
+        fun victoryNote(lastMission: Boolean): String {
+            val title = if (lastMission) "Победа! Все миссии пройдены." else "Победа! Открыта следующая миссия."
+            return "$title\nХодов сделано: ${game.movesUsed} • Рекорд: ${missionRecord(index) ?: "—"}"
+        }
         var checkpointWriteFailed = false
         val hint = button("💡 ПОКАЗАТЬ КОМБИНАЦИЮ") {}
         val next = button("▶ СЛЕДУЮЩАЯ МИССИЯ") {
@@ -1018,13 +1028,15 @@ class MainActivity : Activity() {
                     Match3Missions.Outcome.WON -> {
                         val prefs = missionProgress()
                         val progress = Match3Missions.advance(prefs.getInt("completed",0), index, game.outcome)
-                        val saved = prefs.edit().putInt("completed",progress).commit()
+                        val updatedRecord = Match3Missions.bestMoves(index, missionRecord(index), game)
+                        val edit = prefs.edit().putInt("completed", progress)
+                        if (updatedRecord != null) edit.putInt(missionRecordKey(index), updatedRecord)
+                        val saved = edit.commit()
                         next.visibility = if (saved && index < Match3Missions.levels.lastIndex && progress > index)
                             View.VISIBLE else View.GONE
                         render(when {
                             !saved -> "Цель собрана, но не удалось записать прогресс."
-                            index == Match3Missions.levels.lastIndex -> "Победа! Все миссии пройдены."
-                            else -> "Победа! Открыта следующая миссия."
+                            else -> victoryNote(index == Match3Missions.levels.lastIndex)
                         })
                     }
                     Match3Missions.Outcome.LOST -> render("Ходы закончились. Попробуй ещё раз.")
@@ -1059,8 +1071,7 @@ class MainActivity : Activity() {
                 else "Соедини три камня в линию. В цель идут только камни указанных видов."
             Match3Missions.Outcome.WON -> when {
                 completed <= index -> "Цель собрана, но не удалось записать прогресс."
-                index == Match3Missions.levels.lastIndex -> "Победа! Все миссии пройдены."
-                else -> "Победа! Открыта следующая миссия."
+                else -> victoryNote(index == Match3Missions.levels.lastIndex)
             }
             Match3Missions.Outcome.LOST -> "Ходы закончились. Попробуй ещё раз."
         })
