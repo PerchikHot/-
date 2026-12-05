@@ -575,17 +575,17 @@ class GalleryScanResilienceTests(unittest.TestCase):
 
             class FakeApp:
                 gallery_root = root
-                gallery_files = []
-                refreshed = False
+                requested = None
 
-                def _refresh_gallery(self):
-                    self.refreshed = True
+                def _request_gallery_scan(self, selected):
+                    self.requested = selected
 
             fake = FakeApp()
-            with patch("nova_desktop.filedialog.askdirectory", return_value=str(root)) as picker:
+            with patch("nova_desktop.filedialog.askdirectory", return_value=str(root / "new")) as picker:
                 NovaDesktop._choose_folder(fake)
             self.assertEqual(picker.call_args.kwargs["initialdir"], str(root))
-            self.assertTrue(fake.refreshed)
+            self.assertEqual(fake.requested, root / "new")
+            self.assertEqual(fake.gallery_root, root)
 
 
 class FolderPickerShortcutTests(unittest.TestCase):
