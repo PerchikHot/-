@@ -145,16 +145,39 @@ class Match3MissionColdResumeTest {
             shadowOf(Looper.getMainLooper()).idle()
             activity.buttonBeginningWith("▶ ПРОДОЛЖИТЬ").performClick()
             assertTrue(activity.status().contains("Ходов осталось: 8"))
-            activity.buttonBeginningWith("← К СПИСКУ МИССИЙ").performClick()
+            activity.buttonBeginningWith("← СОХРАНИТЬ").performClick()
+            assertTrue(activity.hasContinue())
+            activity.buttonBeginningWith("▶  1.").performClick()
             ShadowAlertDialog.getLatestAlertDialog()
                 .getButton(DialogInterface.BUTTON_POSITIVE).performClick()
             shadowOf(Looper.getMainLooper()).idle()
-            assertFalse(activity.hasContinue())
-            assertTrue(activity.buttonBeginningWith("▶  1.").isEnabled)
+            assertTrue(activity.status().contains("Ходов осталось: 9"))
         }
         Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
             assertFalse(controller.get().hasContinue())
             assertTrue(controller.get().buttonBeginningWith("▶  1.").isEnabled)
+        }
+    }
+
+    @Test fun missionExitButtonAndAndroidBackPreserveBoardMovesAndGoals() {
+        val game = Match3Missions.Game(Match3Missions.levels.first())
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("▶  1.").performClick()
+            activity.playHint(game)
+            val after = activity.board().colors()
+            val status = activity.status()
+            activity.buttonBeginningWith("← СОХРАНИТЬ").performClick()
+            assertTrue(activity.hasContinue())
+            activity.buttonBeginningWith("▶ ПРОДОЛЖИТЬ").performClick()
+            assertEquals(after, activity.board().colors())
+            assertEquals(status, activity.status())
+            activity.onBackPressed()
+            assertFalse(activity.isFinishing)
+            assertTrue(activity.hasContinue())
+            activity.buttonBeginningWith("▶ ПРОДОЛЖИТЬ").performClick()
+            assertEquals(after, activity.board().colors())
+            assertEquals(status, activity.status())
         }
     }
 
@@ -200,6 +223,11 @@ class Match3MissionColdResumeTest {
             assertTrue(activity.status().contains("Ходов осталось: 8"))
             assertTrue(activity.window.decorView.allViews().filterIsInstance<TextView>()
                 .any { "Не удалось записать попытку" in it.text })
+            activity.buttonBeginningWith("← СОХРАНИТЬ").performClick()
+            assertTrue(activity.status().contains("Ходов осталось: 8"))
+            activity.onBackPressed()
+            assertFalse(activity.isFinishing)
+            assertTrue(activity.status().contains("Ходов осталось: 8"))
             assertEquals("not a checkpoint", sentinel.readText())
         }
     }
