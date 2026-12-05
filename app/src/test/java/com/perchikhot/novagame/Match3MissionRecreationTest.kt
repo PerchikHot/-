@@ -70,10 +70,10 @@ class Match3MissionRecreationTest {
         }
     }
 
-    @Test fun returningToListDoesNotReopenAbandonedRound() {
+    @Test fun returningFromAnUntouchedBoardDoesNotCreateAnAttempt() {
         Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
             controller.get().buttonBeginningWith("▶  1.").performClick()
-            controller.get().buttonBeginningWith("← К СПИСКУ МИССИЙ").performClick()
+            controller.get().buttonBeginningWith("← СОХРАНИТЬ").performClick()
             controller.recreate()
             val activity = controller.get()
             assertNotNull(activity.buttonBeginningWith("▶  1."))
