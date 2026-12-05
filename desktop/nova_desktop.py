@@ -25,7 +25,7 @@ from memory_stats import (default_stats_path, load_memory_stats, record_memory_w
     record_daily_challenge_win, load_best_score, updated_best_score, save_best_score)
 from memory_session import load_session, save_session, clear_session
 from match3_mission import MISSIONS, Match3Mission, SIDE as MATCH3_SIDE
-from match3_campaign import advance_completed, load_completed, save_completed
+from match3_campaign import load_campaign, save_win
 from match3_checkpoint import clear_attempt, load_attempt, save_attempt
 from gallery_favorites import favorites_file, load_favorites, save_favorites, favorite_key
 
@@ -515,11 +515,12 @@ class NovaDesktop(tk.Tk):
         self.match3_game = None
         self.match3_index = None
         self.match3_save_failed = False
+        self.match3_new_record = False
         self.match3_checkpoint_failed = False
         self.base_stats_path = default_stats_path()
         self.match3_campaign_path = self.base_stats_path.with_name("match3_campaign.json")
         self.match3_checkpoint_path = self.base_stats_path.with_name("match3_current_attempt.json")
-        self.match3_completed = load_completed(self.match3_campaign_path)
+        self.match3_completed, self.match3_best = load_campaign(self.match3_campaign_path)
         self.session_path = self.base_stats_path.with_name("current_memory_session.json")
         self.stats_path = self.base_stats_path
         self.memory_stats = load_memory_stats(self.stats_path)
@@ -663,7 +664,8 @@ class NovaDesktop(tk.Tk):
 
     def _match3_campaign_page(self):
         # An already completed stage stays available for practice.
-        self.match3_completed = max(self.match3_completed, load_completed(self.match3_campaign_path))
+        disk_completed, self.match3_best = load_campaign(self.match3_campaign_path)
+        self.match3_completed = max(self.match3_completed, disk_completed)
         self._label(self.content, "ТРИ В РЯД: МИССИИ", 21).pack(pady=(12, 6))
         self._label(self.content, f"Пройдено: {self.match3_completed} из {len(MISSIONS)}").pack(pady=(0, 8))
         saved = load_attempt(self.match3_checkpoint_path, self.match3_completed)
@@ -686,7 +688,9 @@ class NovaDesktop(tk.Tk):
             button.pack(pady=(8, 0))
             state = "Пройдена • можно переиграть" if index < self.match3_completed else (
                 "Доступна" if unlocked else "Закрыта • пройди предыдущую")
-            self._label(self.content, f"{goals} • {mission.moves} ходов • {state}", 11).pack()
+            best = self.match3_best[index]
+            record = f" • Рекорд: {best}" if best is not None else ""
+            self._label(self.content, f"{goals} • {mission.moves} ходов • {state}{record}", 11).pack()
 
     def _confirm_match3_discard(self, title):
         staged = load_attempt(self.match3_checkpoint_path, self.match3_completed)
@@ -713,6 +717,7 @@ class NovaDesktop(tk.Tk):
             return
         self.match3_index, self.match3_game = saved
         self.match3_save_failed = False
+        self.match3_new_record = False
         self.match3_checkpoint_failed = False
         self._show("match3")
 
@@ -724,6 +729,7 @@ class NovaDesktop(tk.Tk):
         self.match3_index = index
         self.match3_game = Match3Mission(mission=MISSIONS[index])
         self.match3_save_failed = False
+        self.match3_new_record = False
         self.match3_checkpoint_failed = False
         self._show("match3")
 
@@ -785,12 +791,16 @@ class NovaDesktop(tk.Tk):
             for color, done, target in game.goal_progress)
         self.match3_goal.config(text=f"{goals}    •    Ходов осталось: {game.moves_left}")
         if game.outcome == "won":
+            used = MISSIONS[self.match3_index].moves - game.moves_left
+            message = f"Миссия пройдена за {used} ходов."
             if self.match3_save_failed:
-                message = "Миссия пройдена, но не удалось сохранить открытие следующей."
-            elif self.match3_completed == len(MISSIONS):
-                message = "Миссия пройдена! Все три миссии доступны."
+                message += " Не удалось сохранить результат."
+            elif self.match3_new_record:
+                message += " Новый рекорд!"
             else:
-                message = "Миссия пройдена! Следующую можно выбрать в списке."
+                best = self.match3_best[self.match3_index]
+                if best is not None:
+                    message += f" Рекорд: {best}."
         elif game.outcome == "lost":
             message = "Ходы закончились. Можно начать заново."
         if self.match3_checkpoint_failed:
@@ -799,7 +809,14 @@ class NovaDesktop(tk.Tk):
             else:
                 message += "\nНе удалось убрать старое сохранение попытки."
         self.match3_status.config(text=message)
-        self.match3_hint_button.config(state=tk.NORMAL if playing else tk.DISABLED)
+        next_index = self.match3_index + 1
+        if (game.outcome == "won" and next_index < len(MISSIONS)
+                and next_index <= self.match3_completed):
+            self.match3_hint_button.config(text="СЛЕДУЮЩАЯ МИССИЯ", state=tk.NORMAL,
+                command=lambda i=next_index: self._start_match3_mission(i))
+        else:
+            self.match3_hint_button.config(text="ПОДСКАЗКА", command=self._match3_hint,
+                state=tk.NORMAL if playing else tk.DISABLED)
         for index, color in enumerate(game.board):
             chosen = index == self.match3_selected or index in self.match3_hint_tiles
             self.match3_tiles[index].config(
@@ -870,12 +887,12 @@ class NovaDesktop(tk.Tk):
         self.match3_selected = None
         move = self.match3_game.play(previous, index)
         if move.accepted:
-            completed = advance_completed(
-                self.match3_completed, self.match3_index, self.match3_game.outcome)
-            if completed > self.match3_completed:
+            if self.match3_game.outcome == "won":
+                used = MISSIONS[self.match3_index].moves - self.match3_game.moves_left
                 try:
-                    self.match3_completed = save_completed(self.match3_campaign_path, completed)
-                except OSError:
+                    self.match3_completed, self.match3_best, self.match3_new_record = save_win(
+                        self.match3_campaign_path, self.match3_completed, self.match3_index, used)
+                except (OSError, ValueError):
                     self.match3_save_failed = True
             try:
                 if self.match3_game.outcome == "playing":
@@ -902,6 +919,7 @@ class NovaDesktop(tk.Tk):
             return
         self.match3_game = Match3Mission(mission=MISSIONS[self.match3_index])
         self.match3_save_failed = False
+        self.match3_new_record = False
         self.match3_checkpoint_failed = False
         self.match3_selected = None
         self.match3_hint_tiles = ()
