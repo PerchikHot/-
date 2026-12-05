@@ -70,6 +70,39 @@ class Match3MissionUITest(unittest.TestCase):
                 restored.destroy()
             self.assertEqual(list(Path(directory).iterdir()), [Path(directory) / "match3_campaign.json"])
 
+    def test_winning_result_and_next_mission_use_real_buttons(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                button(app, "1. Кристальный маяк").invoke()
+                self._win(app)
+                used = 9 - app.match3_game.moves_left
+                self.assertIn(f"за {used} ходов", app.match3_status.cget("text"))
+                self.assertIn("Новый рекорд", app.match3_status.cget("text"))
+                button(app, "СЛЕДУЮЩАЯ МИССИЯ").invoke()
+                self.assertEqual(app.match3_index, 1)
+                self.assertEqual(app.match3_game.moves_left, 12)
+            finally:
+                app.destroy()
+
+            app = nova_desktop.NovaDesktop()
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                self.assertTrue(any(isinstance(widget, tk.Label) and
+                    f"Рекорд: {used}" in widget.cget("text") for widget in descendants(app)))
+                button(app, "1. Кристальный маяк").invoke()
+                self._win(app)
+                self.assertNotIn("Новый рекорд", app.match3_status.cget("text"))
+            finally:
+                app.destroy()
+
     def _single_move(self, app):
         first, second = app.match3_game.hint()
         app.match3_tiles[first].invoke()
