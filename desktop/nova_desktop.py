@@ -734,8 +734,16 @@ class NovaDesktop(tk.Tk):
         self._show("match3")
 
     def _return_to_match3_campaign(self):
-        if not self._confirm_match3_discard("Завершить текущую попытку?"):
-            return
+        game = self.match3_game
+        if game is not None and game.outcome == "playing" and game.replay_checkpoint():
+            try:
+                save_attempt(self.match3_checkpoint_path, self.match3_index,
+                             self.match3_completed, game)
+            except (OSError, ValueError):
+                self.match3_checkpoint_failed = True
+                self._match3_render("Остались в миссии. Нажми «К СПИСКУ МИССИЙ», чтобы повторить сохранение.")
+                return
+        self.match3_checkpoint_failed = False
         self.match3_index = None
         self.match3_game = None
         self._show("match3")
@@ -768,7 +776,7 @@ class NovaDesktop(tk.Tk):
             tile.bind("<ButtonRelease-1>", self._match3_pointer_release)
             self.match3_tiles.append(tile)
         self._label(self.content, "Перетащи соседний камень или выбери два кликами", 10).pack()
-        self._label(self.content, "Стрелки — перемещение • Enter или пробел — выбрать", 10).pack()
+        self._label(self.content, "Стрелки: перемещение • Enter или пробел: выбрать • Выход к списку сохраняет ходы", 10).pack()
         tools = tk.Frame(self.content, bg=BACKGROUND)
         tools.pack()
         self.match3_hint_button = self._button(tools, "ПОДСКАЗКА", self._match3_hint)

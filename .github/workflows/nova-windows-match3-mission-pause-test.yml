@@ -1,0 +1,70 @@
+name: Nova Game Windows mission pause test
+on:
+  push:
+    branches: [dot/nova-windows-mission-pause-dec05]
+permissions:
+  contents: read
+jobs:
+  windows-test:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install --disable-pip-version-check pillow pyinstaller pefile
+      - name: Validate the Windows app and isolated mission
+        run: python -m unittest discover -s desktop -p "test_*.py" -v
+      - name: Package test EXE with separate local profile
+        shell: pwsh
+        run: |
+          python tools/build_icons.py
+          python tools/build_icons.py --verify
+          @'
+          import os
+          import sys
+          from pathlib import Path
+          import nova_desktop
+
+          if __name__ == "__main__":
+              profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "NovaGame-Windows-Mission-Pause-Test"
+              if "--smoke" in sys.argv:
+                  profile = Path(os.environ["RUNNER_TEMP"]) / "nova-mission-pause-smoke"
+              nova_desktop.default_stats_path = lambda: profile / "memory_stats.json"
+              nova_desktop.favorites_file = lambda: profile / "gallery_favorites.json"
+              app = nova_desktop.NovaDesktop()
+              if "--smoke" in sys.argv:
+                  app.withdraw()
+                  app._show("match3")
+                  app._start_match3_mission(0)
+                  first, second = app.match3_game.hint()
+                  app.match3_tiles[first].invoke()
+                  app.match3_tiles[second].invoke()
+                  before = (app.match3_game.board, app.match3_game.moves_left,
+                            app.match3_game.goal_progress)
+                  app._return_to_match3_campaign()
+                  saved = app.match3_game is None and app.match3_checkpoint_path.is_file()
+                  app._resume_match3_mission()
+                  ready = saved and app.match3_game is not None and before == (
+                      app.match3_game.board, app.match3_game.moves_left,
+                      app.match3_game.goal_progress)
+                  app.destroy()
+                  raise SystemExit(0 if ready else 2)
+              app.mainloop()
+          '@ | Set-Content -Encoding utf8 desktop/nova_mission_pause_test_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --icon assets/NovaGame.ico --name NovaGame-Windows-Mission-Pause-Test desktop/nova_mission_pause_test_entry.py
+          python -c "import pefile; p=pefile.PE(r'dist/NovaGame-Windows-Mission-Pause-Test.exe'); assert p.FILE_HEADER.Machine == 0x8664; assert any(x.id == 14 for x in p.DIRECTORY_ENTRY_RESOURCE.entries)"
+          $exe = (Resolve-Path dist/NovaGame-Windows-Mission-Pause-Test.exe).Path
+          $p = Start-Process -FilePath $exe -ArgumentList "--smoke" -PassThru
+          if (-not $p.WaitForExit(30000)) { Stop-Process -Id $p.Id -Force; throw "App smoke timed out" }
+          if ($p.ExitCode -ne 0) { throw "Packaged app smoke failed: $($p.ExitCode)" }
+          Get-FileHash dist/NovaGame-Windows-Mission-Pause-Test.exe -Algorithm SHA256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaGame-Windows-Mission-Pause-Test
+          path: dist/NovaGame-Windows-Mission-Pause-Test.exe
+          if-no-files-found: error
+          retention-days: 14

@@ -108,7 +108,7 @@ class Match3MissionUITest(unittest.TestCase):
         app.match3_tiles[first].invoke()
         app.match3_tiles[second].invoke()
 
-    def test_cold_start_offers_continue_and_cancelled_restart_preserves_attempt(self):
+    def test_cold_and_campaign_resume_preserve_the_exact_attempt(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
             nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
         ), patch.object(
@@ -138,14 +138,52 @@ class Match3MissionUITest(unittest.TestCase):
                     (restored.match3_game.board, restored.match3_game.goal_progress, restored.match3_game.moves_left),
                     before,
                 )
-                with patch.object(nova_desktop.messagebox, "askyesno", return_value=True):
+                with patch.object(nova_desktop.messagebox, "askyesno") as confirmation:
                     button(restored, "К СПИСКУ МИССИЙ").invoke()
+                confirmation.assert_not_called()
                 self.assertIsNone(restored.match3_game)
-                with self.assertRaisesRegex(AssertionError, "No button"):
-                    button(restored, "Продолжить")
+                self.assertIn(f"Ходов осталось: {before[2]}",
+                    next(widget.cget("text") for widget in descendants(restored)
+                         if isinstance(widget, tk.Label) and "Сохранена попытка" in widget.cget("text")))
+                button(restored, "Продолжить").invoke()
+                self.assertEqual(
+                    (restored.match3_game.board, restored.match3_game.goal_progress, restored.match3_game.moves_left),
+                    before,
+                )
             finally:
                 restored.destroy()
-            self.assertEqual(list(Path(directory).iterdir()), [])
+            self.assertEqual(list(Path(directory).iterdir()), [Path(directory) / "match3_current_attempt.json"])
+
+    def test_leaving_retries_failed_save_and_keeps_live_board_until_success(self):
+        with tempfile.TemporaryDirectory() as directory, patch.object(
+            nova_desktop, "default_stats_path", return_value=Path(directory) / "stats.json"
+        ), patch.object(
+            nova_desktop, "favorites_file", return_value=Path(directory) / "favorites.json"
+        ):
+            app = nova_desktop.NovaDesktop()
+            target = Path(directory) / "match3_current_attempt.json"
+            try:
+                app.withdraw()
+                button(app, "Три в ряд").invoke()
+                button(app, "1. Кристальный маяк").invoke()
+                with patch.object(nova_desktop, "save_attempt", side_effect=OSError("read-only profile")):
+                    self._single_move(app)
+                    game = app.match3_game
+                    before = (game.board, game.goal_progress, game.moves_left)
+                    button(app, "К СПИСКУ МИССИЙ").invoke()
+                self.assertFalse(target.exists())
+                self.assertIs(app.match3_game, game)
+                self.assertIn("Остались в миссии", app.match3_status.cget("text"))
+                button(app, "К СПИСКУ МИССИЙ").invoke()
+                self.assertTrue(target.is_file())
+                self.assertIsNone(app.match3_game)
+                button(app, "Продолжить").invoke()
+                self.assertEqual(
+                    (app.match3_game.board, app.match3_game.goal_progress, app.match3_game.moves_left),
+                    before,
+                )
+            finally:
+                app.destroy()
 
     def test_confirmed_restart_removes_checkpoint_and_error_does_not_stop_play(self):
         with tempfile.TemporaryDirectory() as directory, patch.object(
