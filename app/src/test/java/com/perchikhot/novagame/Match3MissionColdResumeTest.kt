@@ -86,11 +86,45 @@ class Match3MissionColdResumeTest {
             activity.buttonBeginningWith("▶  1.").performClick()
             while (game.outcome == Match3Missions.Outcome.PLAYING) activity.playHint(game)
             assertEquals(Match3Missions.Outcome.WON, game.outcome)
+            assertTrue("Victory shows the counted swaps and best",
+                activity.window.decorView.allViews().filterIsInstance<TextView>().any {
+                    "Ходов сделано: ${game.movesUsed} • Рекорд: ${game.movesUsed}" in it.text
+                })
         }
         Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
             assertFalse(controller.get().hasContinue())
             assertTrue(controller.get().buttonBeginningWith("▶  2.").isEnabled)
+            val completed = controller.get().buttonBeginningWith("✓  1.").text.toString()
+            assertTrue("A cold launch restores best", "Рекорд: ${game.movesUsed} ход." in completed)
+            assertFalse("The next level has no invented record",
+                "Рекорд:" in controller.get().buttonBeginningWith("▶  2.").text)
         }
+    }
+
+    @Test fun worseReplayKeepsExistingMoveRecordAndARejectedSwapCannotEarnOne() {
+        val prefs = RuntimeEnvironment.getApplication()
+            .getSharedPreferences("match3_missions_v1", 0)
+        val seed = Match3Missions.levels.first().seed
+        val key = "best_accepted_swaps_$seed"
+        prefs.edit().putInt("completed", 1).putInt(key, 1).commit()
+        val game = Match3Missions.Game(Match3Missions.levels.first())
+        Robolectric.buildActivity(MainActivity::class.java, startIntent()).setup().use { controller ->
+            val activity = controller.get()
+            activity.buttonBeginningWith("✓  1.").performClick()
+            val board = activity.board()
+            val same = game.board.indices.firstOrNull {
+                it % 6 < 5 && game.board[it] == game.board[it+1]
+            }
+            if (same != null) {
+                board.getChildAt(same).performClick()
+                board.getChildAt(same+1).performClick()
+                assertTrue("Ходов осталось: 9" in activity.status())
+            }
+            while (game.outcome == Match3Missions.Outcome.PLAYING) activity.playHint(game)
+            assertTrue(game.movesUsed > 1)
+        }
+        assertEquals(1, prefs.getInt(key, 0))
+        assertEquals(1, prefs.getInt("completed", 0))
     }
 
     private fun openMoveAndClose() {
