@@ -12,6 +12,8 @@ import time
 import os
 import re
 import shlex
+import threading
+from queue import Empty, SimpleQueue
 from datetime import date
 from pathlib import Path
 import tkinter as tk
@@ -71,22 +73,36 @@ def is_linked_gallery_directory(path: Path) -> bool:
         return True
 
 
-def collect_gallery_images(root: Path, max_images: int = 20_000) -> list[Path]:
+def collect_gallery_images(root: Path, max_images: int = 20_000, *, cancelled=None,
+                           require_root: bool = False) -> list[Path]:
     """Include nested folders without following links or indexing endlessly."""
     if max_images <= 0:
         return []
+    is_cancelled = cancelled or (lambda: False)
+    if is_cancelled():
+        return []
     try:
         if is_linked_gallery_directory(root) or not root.is_dir():
-            return []
+            raise OSError("Выбранная папка недоступна или является ссылкой.")
     except OSError:
-        # A removed or permission-denied library should not crash the UI.
+        if require_root:
+            raise
         return []
+
+    def on_error(error):
+        if require_root and (error.filename is None or Path(error.filename) == root):
+            raise error
+
     images: list[Path] = []
-    for current, dirs, files in os.walk(root, followlinks=False):
+    for current, dirs, files in os.walk(root, onerror=on_error, followlinks=False):
+        if is_cancelled():
+            return []
         # Do not follow junctions/symlinks to unrelated or cyclic directories.
         dirs[:] = sorted((d for d in dirs if not is_linked_gallery_directory(Path(current) / d)),
                          key=natural_gallery_key)
         for name in sorted(files, key=natural_gallery_key):
+            if is_cancelled():
+                return []
             path = Path(current) / name
             if path.suffix.lower() not in IMAGE_TYPES:
                 continue
@@ -538,7 +554,15 @@ class NovaDesktop(tk.Tk):
         self.daily_stats = load_daily_challenge(self.daily_path, self.daily_day, self.pair_count)
         self.buttons: list[tk.Button] = []
         self.gallery_files: list[Path] = []
+        self._gallery_keys: dict[Path, str] = {}
         self.gallery_root: Path | None = None
+        self._gallery_scan_results = SimpleQueue()
+        self._gallery_scan_serial = 0
+        self._gallery_scan_active = None
+        self._gallery_scan_pending = None
+        self._gallery_scan_job = None
+        self._gallery_scan_note = ""
+        self.bind("<Destroy>", self._stop_gallery_scan_on_destroy, add="+")
         self.visible_gallery_indices: list[int] = []
         self._seen_random_indices: set[int] = set()
         self.gallery_filter = tk.StringVar()
@@ -1599,8 +1623,15 @@ class NovaDesktop(tk.Tk):
         self.gallery_filter_entry = filter_box
         filter_box.bind("<KeyRelease>", lambda _event: self._refresh_gallery())
         self._button(toolbar, "Очистить", self._clear_gallery_filter).pack(side="left", padx=4)
-        self.gallery_status = self._label(toolbar, "Выбери папку с изображениями", 12)
-        self.gallery_status.pack(side="left", padx=15)
+        status_row = tk.Frame(self.content, bg=BACKGROUND)
+        status_row.pack(fill="x", pady=(0, 6))
+        self.gallery_status = self._label(status_row, "Выбери папку с изображениями", 12)
+        self.gallery_status.pack(side="left", padx=(4, 10))
+        self.gallery_scan_status = self._label(status_row, "", 10)
+        self.gallery_scan_status.pack(side="left", padx=(0, 8))
+        self.gallery_cancel_button = self._button(status_row, "Отменить поиск", self._cancel_gallery_scan)
+        self.gallery_cancel_button.pack(side="left")
+        self._update_gallery_scan_status()
         panel = tk.Frame(self.content, bg=BACKGROUND)
         panel.pack(fill="both", expand=True)
         self.gallery_list = tk.Listbox(
@@ -1632,28 +1663,105 @@ class NovaDesktop(tk.Tk):
         folder = filedialog.askdirectory(**options)
         if not folder:
             return
-        root = Path(folder)
-        try:
-            files = collect_gallery_images(root)
-        except OSError as exc:
-            messagebox.showerror("Ошибка", str(exc))
-            return
-        self.gallery_root = root
-        self.gallery_files = files
-        self._refresh_gallery()
+        self._request_gallery_scan(Path(folder))
 
     def _reload_folder(self):
-        """Pick up new/deleted local photos without reselecting the directory."""
-        if self.gallery_root is None:
+        """Refresh the selected library without blocking the window."""
+        if self._gallery_scan_pending is not None:
+            root = self._gallery_scan_pending[1]
+        elif (self._gallery_scan_active is not None and
+              self._gallery_scan_active[0] == self._gallery_scan_serial):
+            root = self._gallery_scan_active[1]
+        else:
+            root = self.gallery_root
+        if root is None:
             self.gallery_status.config(text="Сначала выбери папку с изображениями")
             return
-        try:
-            updated = collect_gallery_images(self.gallery_root)
-        except OSError as exc:
-            messagebox.showerror("Ошибка обновления", str(exc))
+        self._request_gallery_scan(root)
+
+    def _update_gallery_scan_status(self):
+        if self.current_page != "gallery":
             return
-        self.gallery_files = updated
-        self._refresh_gallery()
+        self.gallery_scan_status.config(text=self._gallery_scan_note)
+        waiting = self._gallery_scan_pending is not None or (
+            self._gallery_scan_active is not None and
+            self._gallery_scan_active[0] == self._gallery_scan_serial)
+        self.gallery_cancel_button.config(state=tk.NORMAL if waiting else tk.DISABLED)
+
+    def _request_gallery_scan(self, root):
+        self._gallery_scan_serial += 1
+        self._gallery_scan_pending = (self._gallery_scan_serial, root)
+        self._gallery_scan_note = "Ищу изображения в фоне…"
+        if self._gallery_scan_active is not None:
+            self._gallery_scan_active[2].set()
+        else:
+            self._launch_gallery_scan()
+        self._update_gallery_scan_status()
+
+    def _launch_gallery_scan(self):
+        token, root = self._gallery_scan_pending
+        self._gallery_scan_pending = None
+        cancellation = threading.Event()
+        self._gallery_scan_active = (token, root, cancellation)
+        results = self._gallery_scan_results
+
+        def enumerate_local():
+            try:
+                images = collect_gallery_images(root, cancelled=cancellation.is_set, require_root=True)
+                keys = {}
+                for path in images:
+                    if cancellation.is_set():
+                        break
+                    try:
+                        keys[path] = favorite_key(path)
+                    except (OSError, RuntimeError):
+                        keys[path] = str(path)
+                results.put((token, root, images, keys, None))
+            except Exception as error:
+                results.put((token, root, None, None, error))
+
+        threading.Thread(target=enumerate_local, daemon=True, name="NovaGalleryScan").start()
+        self._gallery_scan_job = self.after(35, self._poll_gallery_scan)
+
+    def _poll_gallery_scan(self):
+        self._gallery_scan_job = None
+        try:
+            token, root, files, keys, error = self._gallery_scan_results.get_nowait()
+        except Empty:
+            self._gallery_scan_job = self.after(35, self._poll_gallery_scan)
+            return
+        self._gallery_scan_active = None
+        if token == self._gallery_scan_serial:
+            if error is None:
+                self.gallery_root = root
+                self.gallery_files = files
+                self._gallery_keys = keys
+                self._gallery_scan_note = ""
+                if self.current_page == "gallery":
+                    self._refresh_gallery()
+            else:
+                self._gallery_scan_note = "Не удалось прочитать новую папку." if self.gallery_root is None else (
+                    "Не удалось прочитать папку. Прежняя галерея сохранена.")
+        if self._gallery_scan_pending is not None:
+            self._launch_gallery_scan()
+        self._update_gallery_scan_status()
+
+    def _cancel_gallery_scan(self):
+        self._gallery_scan_serial += 1
+        self._gallery_scan_pending = None
+        if self._gallery_scan_active is not None:
+            self._gallery_scan_active[2].set()
+        self._gallery_scan_note = "Поиск отменён."
+        self._update_gallery_scan_status()
+
+    def _stop_gallery_scan_on_destroy(self, event):
+        if event.widget is self:
+            self._gallery_scan_pending = None
+            if self._gallery_scan_active is not None:
+                self._gallery_scan_active[2].set()
+            if self._gallery_scan_job is not None:
+                self.after_cancel(self._gallery_scan_job)
+                self._gallery_scan_job = None
 
     def _toggle_favorites_filter(self):
         self.favorites_only = not self.favorites_only
@@ -1689,10 +1797,16 @@ class NovaDesktop(tk.Tk):
         self.gallery_list.delete(0, tk.END)
         # A different filter/folder starts a fresh random shuffle.
         self._seen_random_indices.clear()
+        query = self.gallery_filter.get()
+        keys = getattr(self, "_gallery_keys", {})
+        def favorite(path):
+            key = keys.get(path)
+            return (favorite_key(path) if key is None else key) in self.favorites
+        favorites = [favorite(path) for path in self.gallery_files]
         self.visible_gallery_indices = [
             index for index, path in enumerate(self.gallery_files)
-            if gallery_matches_query(path, self.gallery_filter.get(), self.gallery_root)
-            and (not self.favorites_only or favorite_key(path) in self.favorites)
+            if (not query or gallery_matches_query(path, query, self.gallery_root))
+            and (not self.favorites_only or favorites[index])
         ]
         if not self.visible_gallery_indices and self.slideshow_enabled:
             self._stop_slideshow()
@@ -1703,17 +1817,20 @@ class NovaDesktop(tk.Tk):
             self._previewed_path = None
             self.gallery_photo = None
             self.gallery_preview.config(image="", text="Выбери изображение из списка")
+        rows = []
         for index in self.visible_gallery_indices:
             path = self.gallery_files[index]
             name = str(path.relative_to(self.gallery_root)) if self.gallery_root else path.name
-            self.gallery_list.insert(tk.END, ("★ " if favorite_key(path) in self.favorites else "  ") + name)
+            rows.append(("★ " if favorites[index] else "  ") + name)
+        if rows:
+            self.gallery_list.insert(tk.END, *rows)
         # Keep Next/Previous anchored to the same image after a rescan.
         selected = gallery_preview_index(self._previewed_path, visible_paths)
         if selected is not None:
             self.gallery_list.selection_set(selected)
             self.gallery_list.see(selected)
         self.gallery_status.config(
-            text=f"Показано: {len(self.visible_gallery_indices)} / {len(self.gallery_files)} · ★ {sum(favorite_key(p) in self.favorites for p in self.gallery_files)}"
+            text=f"Показано: {len(self.visible_gallery_indices)} / {len(self.gallery_files)} · ★ {sum(favorites)}"
         )
 
     def _copy_gallery_filename(self):
