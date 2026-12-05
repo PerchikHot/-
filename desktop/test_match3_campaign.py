@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from match3_mission import MISSIONS, Match3Mission
-from match3_campaign import advance_completed, load_completed, save_completed
+from match3_campaign import advance_completed, load_campaign, load_completed, save_completed, save_win
 
 
 class Match3CampaignTests(unittest.TestCase):
@@ -28,6 +28,30 @@ class Match3CampaignTests(unittest.TestCase):
         self.assertEqual(advance_completed(2, 0, "won"), 2)
         self.assertEqual(advance_completed(2, 2, "won"), 3)
         self.assertEqual(advance_completed(3, 2, "won"), 3)
+
+    def test_legacy_unlocks_and_best_scores_survive_replays(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match3_campaign.json"
+            path.write_bytes(b'{"version":1,"completed":2}')
+            self.assertEqual(load_campaign(path), (2, (None, None, None)))
+            self.assertEqual(save_win(path, 2, 0, 5), (2, (5, None, None), True))
+            previous = path.read_bytes()
+            self.assertEqual(save_win(path, 1, 0, 7), (2, (5, None, None), False))
+            self.assertEqual(save_win(path, 2, 0, 5), (2, (5, None, None), False))
+            self.assertEqual(path.read_bytes(), previous)
+            self.assertEqual(save_win(path, 2, 0, 4), (2, (4, None, None), True))
+            self.assertEqual(save_win(path, 2, 2, 9), (3, (4, None, 9), True))
+            self.assertEqual(load_campaign(path), (3, (4, None, 9)))
+
+    def test_never_records_unavailable_or_invalid_runs(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "match3_campaign.json"
+            for index, moves in [(1, 4), (0, True), (0, 0), (0, 10)]:
+                with self.assertRaises(ValueError):
+                    save_win(path, 0, index, moves)
+            self.assertFalse(path.exists())
+            path.write_bytes(b'{"version":2,"completed":2,"best_moves":[false,7,1]}')
+            self.assertEqual(load_campaign(path), (2, (None, 7, None)))
 
     def test_save_is_bounded_and_invalid_file_is_not_changed_on_read(self):
         with TemporaryDirectory() as directory:
