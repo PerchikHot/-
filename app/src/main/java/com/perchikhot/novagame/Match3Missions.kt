@@ -23,6 +23,14 @@ internal object Match3Missions {
         return if (result == Outcome.WON && played == count && played in levels.indices) count + 1 else count
     }
 
+    fun bestMoves(levelIndex: Int, previous: Int?, game: Game): Int? {
+        val level = levels.getOrNull(levelIndex) ?: return null
+        val old = previous?.takeIf { it in 1..level.moves }
+        if (game.outcome != Outcome.WON) return old
+        val used = game.movesUsed
+        return if (used in 1..level.moves) minOf(old ?: used, used) else old
+    }
+
     /** Replay only accepted swaps so board, totals, moves and RNG continuation stay identical. */
     fun restore(levelIndex: Int, swaps: IntArray): Game? {
         val level = levels.getOrNull(levelIndex) ?: return null
@@ -73,6 +81,7 @@ internal object Match3Missions {
         private val totals = IntArray(COLORS)
         private val acceptedSwaps = mutableListOf<Int>()
 
+        val movesUsed: Int get() = acceptedSwaps.size
         fun replayCheckpoint(): IntArray = acceptedSwaps.toIntArray()
 
         val board: List<Int> get() = tiles.toList()
