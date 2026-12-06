@@ -274,6 +274,19 @@ def is_safe_gallery_preview(path: Path, max_bytes: int = 128 * 1024 * 1024) -> b
         return False
 
 
+
+def load_gallery_preview(source: Image.Image, size=(900, 650)) -> Image.Image:
+    """Keep camera JPEG decoding proportional to the oriented preview."""
+    if is_oversized_image(*source.size):
+        raise ValueError("Изображение слишком большое для предпросмотра")
+    if source.format == "JPEG" and source.mode in ("RGB", "L"):
+        orientation = source.getexif().get(274)
+        source.draft(source.mode, size[::-1] if orientation in (5, 6, 7, 8) else size)
+    image = ImageOps.exif_transpose(source)
+    image.thumbnail(size, Image.Resampling.LANCZOS)
+    return image.convert("RGBA")
+
+
 def memory_key_to_index(key: str) -> int | None:
     """Map 1–9 and A–G to the sixteen cards, without touching gallery keys."""
     normalized = key.lower()
@@ -1973,11 +1986,7 @@ class NovaDesktop(tk.Tk):
             if not is_safe_gallery_preview(path):
                 raise ValueError("Файл слишком большой, отсутствует или стал ссылкой")
             with Image.open(path) as source:
-                if is_oversized_image(*source.size):
-                    raise ValueError("Изображение слишком большое для предпросмотра")
-                image = ImageOps.exif_transpose(source)
-                image.thumbnail((900, 650), Image.Resampling.LANCZOS)
-                preview = image.convert("RGBA").copy()
+                preview = load_gallery_preview(source)
             self.gallery_photo = ImageTk.PhotoImage(preview)
             self._previewed_path = path
             self.gallery_preview.config(image=self.gallery_photo, text="")
