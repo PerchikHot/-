@@ -1,0 +1,93 @@
+name: Nova Windows JPEG preview
+on:
+  push:
+    branches: [dot/nova-jpeg-preview-dec07]
+    paths: [.github/workflows/nova-jpeg-preview-test.yml]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m pip install pillow pyinstaller pefile
+      - name: Old decode fails, corrected decode and whole suite pass
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $false
+          Copy-Item desktop/nova_desktop.py "$env:RUNNER_TEMP/patched.py"
+          try {
+            git show d3bbc3ac5d623387e4a207548bf2303cc5c7029f:desktop/nova_desktop.py | Set-Content -Encoding utf8 desktop/nova_desktop.py
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot stage baseline' }
+            $out = (& python -B -m unittest discover -s desktop -p test_nova_jpeg_preview.py -v 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            Write-Output $out
+            if ($code -eq 0 -or $out -notmatch 'NOVA_JPEG_DECODED_FULL_ORIGINAL' -or $out -notmatch '\(6000, 4000\)') { throw 'Baseline did not reproduce original decode' }
+            Write-Output 'NOVA_BASELINE_CAMERA_DECODE_REPRODUCED'
+          } finally {
+            Copy-Item "$env:RUNNER_TEMP/patched.py" desktop/nova_desktop.py -Force
+          }
+          python -B -m unittest discover -s desktop -v
+          if ($LASTEXITCODE -ne 0) { throw 'Patched suite failed' }
+      - name: Package and exercise JPEG preview in exact Windows EXE
+        shell: pwsh
+        run: |
+          python tools/build_icons.py
+          if ($LASTEXITCODE -ne 0) { throw 'Icon generation failed' }
+          @'
+          import os, sys
+          from pathlib import Path
+          from PIL import Image
+          import nova_desktop
+          if __name__ == "__main__":
+              smoke = "--smoke" in sys.argv
+              profile = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "NovaGame-Windows-Jpeg-Preview-Test"
+              if smoke:
+                  profile = Path(os.environ["RUNNER_TEMP"]) / "nova-jpeg-smoke"
+              nova_desktop.default_stats_path = lambda: profile / "memory_stats.json"
+              nova_desktop.favorites_file = lambda: profile / "gallery_favorites.json"
+              app = nova_desktop.NovaDesktop()
+              if smoke:
+                  app.withdraw()
+                  try:
+                      profile.mkdir(parents=True, exist_ok=True)
+                      p = profile / "synthetic-24mp.jpg"
+                      with Image.new("RGB", (6000, 4000), (30, 90, 150)) as im:
+                          exif = im.getexif()
+                          exif[274] = 6
+                          im.save(p, "JPEG", exif=exif)
+                      app._show("gallery")
+                      assert app._open_image(p) and app._previewed_path == p
+                      assert (app.gallery_photo.width(), app.gallery_photo.height()) == (433, 650)
+                      (profile / "result.txt").write_text("NOVA_EXE_ORIENTED_JPEG_PREVIEW_OK", encoding="utf8")
+                  finally:
+                      app.destroy()
+              else:
+                  app.mainloop()
+          '@ | Set-Content -Encoding utf8 desktop/nova_jpeg_preview_entry.py
+          python -m PyInstaller --noconfirm --clean --onefile --windowed --icon assets/NovaGame.ico --name NovaGame-Windows-Jpeg-Preview-Test desktop/nova_jpeg_preview_entry.py
+          if ($LASTEXITCODE -ne 0) { throw 'Windows package failed' }
+          python -c "import pefile; p=pefile.PE(r'dist/NovaGame-Windows-Jpeg-Preview-Test.exe'); assert p.FILE_HEADER.Machine == 0x8664; assert any(x.id == 14 for x in p.DIRECTORY_ENTRY_RESOURCE.entries)"
+          if ($LASTEXITCODE -ne 0) { throw 'PE check failed' }
+          $exe = (Resolve-Path dist/NovaGame-Windows-Jpeg-Preview-Test.exe).Path
+          $proc = Start-Process -FilePath $exe -ArgumentList "--smoke" -WindowStyle Hidden -PassThru
+          if (-not $proc.WaitForExit(45000)) { Stop-Process -Id $proc.Id -Force; throw 'EXE smoke timeout' }
+          if ($proc.ExitCode -ne 0 -or (Get-Content "$env:RUNNER_TEMP/nova-jpeg-smoke/result.txt") -ne 'NOVA_EXE_ORIENTED_JPEG_PREVIEW_OK') { throw 'EXE smoke failed' }
+          Get-Content "$env:RUNNER_TEMP/nova-jpeg-smoke/result.txt"
+          $digest = (Get-FileHash -Algorithm SHA256 -LiteralPath $exe).Hash.ToLowerInvariant()
+          "$digest  NovaGame-Windows-Jpeg-Preview-Test.exe" | Set-Content -Encoding ascii dist/SHA256SUMS.txt
+          Get-Content dist/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NovaGame-Windows-Jpeg-Preview-Test
+          path: |
+            dist/NovaGame-Windows-Jpeg-Preview-Test.exe
+            dist/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error
