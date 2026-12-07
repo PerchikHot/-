@@ -1619,25 +1619,32 @@ class NovaDesktop(tk.Tk):
     def _gallery_page(self):
         toolbar = tk.Frame(self.content, bg=BACKGROUND)
         toolbar.pack(fill="x", pady=8)
-        self._button(toolbar, "Выбрать папку", self._choose_folder).pack(side="left", padx=4)
-        self._button(toolbar, "Обновить список", self._reload_folder).pack(side="left", padx=4)
-        self._button(toolbar, "Случайное без повторов", self._random_image).pack(side="left", padx=4)
-        self.favorite_button = self._button(toolbar, "☆ В избранное", self._toggle_favorite)
+        browse = tk.Frame(toolbar, bg=BACKGROUND)
+        browse.pack(fill="x")
+        navigation = tk.Frame(toolbar, bg=BACKGROUND)
+        navigation.pack(fill="x", pady=(5, 0))
+
+        self._button(browse, "Выбрать папку", self._choose_folder).pack(side="left", padx=4)
+        self._button(browse, "Обновить список", self._reload_folder).pack(side="left", padx=4)
+        self._button(browse, "Случайное без повторов", self._random_image).pack(side="left", padx=4)
+        self.favorite_button = self._button(browse, "☆ В избранное", self._toggle_favorite)
         self.favorite_button.pack(side="left", padx=3)
-        self.favorites_filter_button = self._button(toolbar, "☆ Все", self._toggle_favorites_filter)
+        self.favorites_filter_button = self._button(browse, "☆ Все", self._toggle_favorites_filter)
         self.favorites_filter_button.pack(side="left", padx=3)
-        self.slideshow_button = self._button(toolbar, "▶ Слайд-шоу", self._toggle_slideshow)
+
+        self.slideshow_button = self._button(navigation, "▶ Слайд-шоу", self._toggle_slideshow)
         self.slideshow_button.pack(side="left", padx=4)
-        self.slideshow_speed_button = self._button(toolbar, "5с", self._cycle_slideshow_speed)
+        self.slideshow_speed_button = self._button(navigation, f"{self.slideshow_delay_ms // 1000}с",
+                                                   self._cycle_slideshow_speed)
         self.slideshow_speed_button.pack(side="left", padx=2)
-        self._button(toolbar, "◀", lambda: self._step_gallery(-1)).pack(side="left", padx=2)
-        self._button(toolbar, "▶", lambda: self._step_gallery(1)).pack(side="left", padx=2)
-        filter_box = tk.Entry(toolbar, textvariable=self.gallery_filter, width=20,
+        self._button(navigation, "◀", lambda: self._step_gallery(-1)).pack(side="left", padx=2)
+        self._button(navigation, "▶", lambda: self._step_gallery(1)).pack(side="left", padx=2)
+        self._button(navigation, "Очистить", self._clear_gallery_filter).pack(side="right", padx=4)
+        filter_box = tk.Entry(navigation, textvariable=self.gallery_filter, width=12,
                               bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat")
-        filter_box.pack(side="left", padx=6, ipady=8)
+        filter_box.pack(side="left", fill="x", expand=True, padx=6, ipady=8)
         self.gallery_filter_entry = filter_box
         filter_box.bind("<KeyRelease>", lambda _event: self._refresh_gallery())
-        self._button(toolbar, "Очистить", self._clear_gallery_filter).pack(side="left", padx=4)
         status_row = tk.Frame(self.content, bg=BACKGROUND)
         status_row.pack(fill="x", pady=(0, 6))
         self.gallery_status = self._label(status_row, "Выбери папку с изображениями", 12)
@@ -1662,8 +1669,11 @@ class NovaDesktop(tk.Tk):
             font=("Segoe UI", 13),
         )
         self.gallery_preview.pack(side="left", fill="both", expand=True)
-        tk.Label(self.content, text="Ctrl+F — поиск  •  Esc — очистить  •  F3 — относительный путь  •  F4 — полный путь  •  F5 — обновить  •  F6 — слайд-шоу  •  F7 — скорость  •  F8 — случайное  •  F11 — полный экран  •  ◀/▶ — листать  •  Фильтры: ext:png,jpg  •  folder:Эрза,Риас  •  folder:\"Моя папка\"  •  name:001  •  -черновик  •  -ext:gif",
-                 bg=BACKGROUND, fg=ACCENT, font=("Segoe UI", 10)).pack(anchor="w", pady=(0, 6))
+        gallery_help = tk.Label(self.content, text="Ctrl+F — поиск  •  Esc — очистить  •  F3 — относительный путь  •  F4 — полный путь  •  F5 — обновить  •  F6 — слайд-шоу  •  F7 — скорость  •  F8 — случайное  •  F11 — полный экран  •  ◀/▶ — листать  •  Фильтры: ext:png,jpg  •  folder:Эрза,Риас  •  folder:\"Моя папка\"  •  name:001  •  -черновик  •  -ext:gif",
+                 bg=BACKGROUND, fg=ACCENT, font=("Segoe UI", 10), justify="left")
+        gallery_help.pack(fill="x", pady=(0, 6))
+        gallery_help.bind("<Configure>", lambda event: gallery_help.config(
+            wraplength=max(1, event.width - 6)))
         self._refresh_gallery()
 
     def _clear_gallery_filter(self):
