@@ -1102,6 +1102,8 @@ class NovaDesktop(tk.Tk):
 
     def _start_reaction(self):
         self._stop_reaction()
+        # The canvas belongs to this round: old pause/results must not cover the next one.
+        self.reaction_canvas.delete("all")
         self.reaction_score = 0
         self.reaction_misses = 0
         self.reaction_combo = 0
