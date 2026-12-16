@@ -579,6 +579,7 @@ class NovaDesktop(tk.Tk):
         self.visible_gallery_indices: list[int] = []
         self._seen_random_indices: set[int] = set()
         self.gallery_filter = tk.StringVar()
+        self.gallery_filter.trace_add("write", self._gallery_filter_changed)
         self.favorites_path = favorites_file()
         self.favorites = load_favorites(self.favorites_path)
         self.favorites_only = False
@@ -1644,7 +1645,6 @@ class NovaDesktop(tk.Tk):
                               bg=PANEL, fg=TEXT, insertbackground=TEXT, relief="flat")
         filter_box.pack(side="left", fill="x", expand=True, padx=6, ipady=8)
         self.gallery_filter_entry = filter_box
-        filter_box.bind("<KeyRelease>", lambda _event: self._refresh_gallery())
         status_row = tk.Frame(self.content, bg=BACKGROUND)
         status_row.pack(fill="x", pady=(0, 6))
         self.gallery_status = self._label(status_row, "Выбери папку с изображениями", 12)
@@ -1676,9 +1676,12 @@ class NovaDesktop(tk.Tk):
             wraplength=max(1, event.width - 6)))
         self._refresh_gallery()
 
+    def _gallery_filter_changed(self, *_):
+        if self.current_page == "gallery":
+            self._refresh_gallery()
+
     def _clear_gallery_filter(self):
         self.gallery_filter.set("")
-        self._refresh_gallery()
 
     def _choose_folder(self):
         # Reopen the picker in the current library rather than at the disk root.
