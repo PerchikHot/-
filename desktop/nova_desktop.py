@@ -60,7 +60,7 @@ def next_slideshow_delay_ms(current: int) -> int:
 
 def natural_gallery_key(name: str) -> tuple:
     """Sort 2.png before 10.png without reading image contents."""
-    return tuple((1, int(part)) if part.isdigit() else (0, part.casefold())
+    return tuple((1, int(part)) if part.isdecimal() else (0, part.casefold())
                  for part in re.split(r"(\d+)", name))
 
 
