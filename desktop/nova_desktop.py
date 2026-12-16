@@ -64,6 +64,10 @@ def natural_gallery_key(name: str) -> tuple:
                  for part in re.split(r"(\d+)", name))
 
 
+def _gallery_entry_order(name: str) -> tuple:
+    return natural_gallery_key(name), name
+
+
 def is_linked_gallery_directory(path: Path) -> bool:
     """Treat Windows junctions like symlinks to avoid leaving the chosen tree."""
     try:
@@ -99,8 +103,8 @@ def collect_gallery_images(root: Path, max_images: int = 20_000, *, cancelled=No
             return []
         # Do not follow junctions/symlinks to unrelated or cyclic directories.
         dirs[:] = sorted((d for d in dirs if not is_linked_gallery_directory(Path(current) / d)),
-                         key=natural_gallery_key)
-        for name in sorted(files, key=natural_gallery_key):
+                         key=_gallery_entry_order)
+        for name in sorted(files, key=_gallery_entry_order):
             if is_cancelled():
                 return []
             path = Path(current) / name
