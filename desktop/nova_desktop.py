@@ -172,10 +172,13 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
     """Search filenames and relative folder names without reading image data."""
     # A folder named after a character should be searchable even when
     # the files inside are named 001.png, 002.png, etc.
-    try:
-        searchable = str(path.relative_to(root)) if root is not None else path.name
-    except ValueError:
-        searchable = path.name
+    relative = None
+    if root is not None:
+        try:
+            relative = path.relative_to(root)
+        except ValueError:
+            pass
+    searchable = str(relative) if relative is not None else path.name
     # Path separators differ between Windows and Linux CI; normalize only
     # the searchable representation, never the user's actual file paths.
     text = normalize("NFC", searchable).replace('\\', '/').casefold()
@@ -206,20 +209,20 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
         if word.startswith('-path:'):
             # A comma-separated list excludes any matching relative path.
             excluded_paths = word[6:].split(',')
-            if (root is None or not all(excluded_paths)
+            if (relative is None or not all(excluded_paths)
                     or any(part in text for part in excluded_paths)):
                 return False
             continue
         if word.startswith('path:'):
             # Match any supplied relative path, preserving AND across filters.
             included_paths = word[5:].split(',')
-            if (root is None or not all(included_paths)
+            if (relative is None or not all(included_paths)
                     or not any(part in text for part in included_paths)):
                 return False
             continue
         if word.startswith('-folder:'):
             excluded_folders = word[8:].split(',')
-            if (root is None or not all(excluded_folders)
+            if (relative is None or not all(excluded_folders)
                     or any(folder in folder_text for folder in excluded_folders)):
                 return False
             continue
