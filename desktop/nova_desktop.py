@@ -181,6 +181,7 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
     text = normalize("NFC", searchable).replace('\\', '/').casefold()
     # pathlib on Linux treats Windows backslashes as ordinary characters.
     # Derive the folder from normalized relative text for portable filters.
+    filename_text = normalize("NFC", path.name).casefold()
     folder_text = text.rsplit('/', 1)[0] if root is not None and '/' in text else ''
     # Quoted filters support character/folder names containing spaces.
     # An unfinished quote is an invalid filter, not a match-all query.
@@ -225,7 +226,7 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
         if word.startswith('-name:'):
             excluded_names = word[6:].split(',')
             if (not all(excluded_names)
-                    or any(name in path.name.casefold() for name in excluded_names)):
+                    or any(name in filename_text for name in excluded_names)):
                 return False
             continue
         # A leading minus excludes matching images or folders, e.g.
@@ -243,7 +244,7 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
         elif word.startswith('name:'):
             # Search the filename only; character folders are excluded.
             names = word[5:].split(',')
-            if not all(names) or not any(name in path.name.casefold() for name in names):
+            if not all(names) or not any(name in filename_text for name in names):
                 return False
         elif word.startswith('ext:'):
             # Accept a comma-separated set of formats, e.g. ext:png,jpg,
