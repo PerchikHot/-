@@ -2007,6 +2007,7 @@ class NovaDesktop(tk.Tk):
                     text=f"Без повторов: {len(self._seen_random_indices)} / {len(self.visible_gallery_indices)}"
                 )
                 return
+        self.gallery_list.selection_clear(0, tk.END)
         self.gallery_status.config(text="Не удалось открыть проверенные изображения — попробуй ещё раз")
 
     def _open_image(self, path: Path):
