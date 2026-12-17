@@ -1,0 +1,22 @@
+name: Nova Gallery preview reload
+on:
+  push:
+    branches: ['dot/nova-gallery-refresh-preview-dec17']
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xauth python3-tk python3-pil python3-pil.imagetk
+      - working-directory: desktop
+        run: |
+          set -euo pipefail
+          xvfb-run -a /usr/bin/python3 -m unittest -v test_gallery_refresh_preview test_gallery_normalized_search 2>&1 | tee "$RUNNER_TEMP/nova-test.log"
+          grep -E '^test_reload_shows_current_pixels_and_keeps_selection .* \.\.\. ok$' "$RUNNER_TEMP/nova-test.log"
