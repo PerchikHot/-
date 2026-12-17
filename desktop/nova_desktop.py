@@ -12,6 +12,7 @@ import time
 import os
 import re
 import shlex
+from unicodedata import normalize
 import threading
 from queue import Empty, SimpleQueue
 from datetime import date
@@ -177,7 +178,7 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
         searchable = path.name
     # Path separators differ between Windows and Linux CI; normalize only
     # the searchable representation, never the user's actual file paths.
-    text = searchable.replace('\\', '/').casefold()
+    text = normalize("NFC", searchable).replace('\\', '/').casefold()
     # pathlib on Linux treats Windows backslashes as ordinary characters.
     # Derive the folder from normalized relative text for portable filters.
     folder_text = text.rsplit('/', 1)[0] if root is not None and '/' in text else ''
@@ -186,7 +187,7 @@ def gallery_matches_query(path: Path, query: str, root: Path | None = None) -> b
     try:
         # Accept pasted Windows-style folder paths in path:/folder: filters.
         # Normalize only the query, never the actual filesystem paths.
-        terms = shlex.split(query.casefold().replace('\\', '/'))
+        terms = shlex.split(normalize("NFC", query).casefold().replace('\\', '/'))
     except ValueError:
         return False
     for word in terms:
