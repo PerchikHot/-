@@ -1772,6 +1772,10 @@ class NovaDesktop(tk.Tk):
                 self._gallery_scan_note = ""
                 if self.current_page == "gallery":
                     self._refresh_gallery()
+                    # A file can be replaced without changing its path.
+                    # Refresh only the visible preview after a successful scan.
+                    if self._previewed_path is not None:
+                        self._open_image(self._previewed_path)
             else:
                 self._gallery_scan_note = "Не удалось прочитать новую папку." if self.gallery_root is None else (
                     "Не удалось прочитать папку. Прежняя галерея сохранена.")
