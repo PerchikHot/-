@@ -79,7 +79,7 @@ def is_linked_gallery_directory(path: Path) -> bool:
 
 
 def collect_gallery_images(root: Path, max_images: int = 20_000, *, cancelled=None,
-                           require_root: bool = False) -> list[Path]:
+                           require_root: bool = False, on_unreadable_directory=None) -> list[Path]:
     """Include nested folders without following links or indexing endlessly."""
     if max_images <= 0:
         return []
@@ -97,6 +97,8 @@ def collect_gallery_images(root: Path, max_images: int = 20_000, *, cancelled=No
     def on_error(error):
         if require_root and (error.filename is None or Path(error.filename) == root):
             raise error
+        if on_unreadable_directory is not None:
+            on_unreadable_directory()
 
     images: list[Path] = []
     for current, dirs, files in os.walk(root, onerror=on_error, followlinks=False):
@@ -1744,7 +1746,14 @@ class NovaDesktop(tk.Tk):
 
         def enumerate_local():
             try:
-                images = collect_gallery_images(root, cancelled=cancellation.is_set, require_root=True)
+                incomplete = False
+
+                def track_unreadable_directory():
+                    nonlocal incomplete
+                    incomplete = True
+
+                images = collect_gallery_images(root, cancelled=cancellation.is_set,
+                                                require_root=True, on_unreadable_directory=track_unreadable_directory)
                 keys = {}
                 for path in images:
                     if cancellation.is_set():
@@ -1753,21 +1762,21 @@ class NovaDesktop(tk.Tk):
                         keys[path] = favorite_key(path)
                     except (OSError, RuntimeError):
                         keys[path] = str(path)
-                results.put((token, root, images, keys, None))
+                results.put((token, root, images, keys, None, incomplete))
             except Exception as error:
-                results.put((token, root, None, None, error))
+                results.put((token, root, None, None, error, False))
 
         try:
             threading.Thread(target=enumerate_local, daemon=True, name="NovaGalleryScan").start()
         except RuntimeError as error:
             # Follow the same completion path as an unreadable folder.
-            results.put((token, root, None, None, error))
+            results.put((token, root, None, None, error, False))
         self._gallery_scan_job = self.after(35, self._poll_gallery_scan)
 
     def _poll_gallery_scan(self):
         self._gallery_scan_job = None
         try:
-            token, root, files, keys, error = self._gallery_scan_results.get_nowait()
+            token, root, files, keys, error, incomplete = self._gallery_scan_results.get_nowait()
         except Empty:
             self._gallery_scan_job = self.after(35, self._poll_gallery_scan)
             return
@@ -1777,7 +1786,7 @@ class NovaDesktop(tk.Tk):
                 self.gallery_root = root
                 self.gallery_files = files
                 self._gallery_keys = keys
-                self._gallery_scan_note = ""
+                self._gallery_scan_note = "Не все вложенные папки удалось прочитать." if incomplete else ""
                 if self.current_page == "gallery":
                     self._refresh_gallery()
                     # A file can be replaced without changing its path.
