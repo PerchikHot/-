@@ -19,7 +19,7 @@ def test(cancel_latest):
             (p/(key+".png")).write_bytes(b"fixture")
         entered,finish=threading.Event(),threading.Event()
         scanned,scheduled,shown=[],[],[]
-        def collect(root, *, cancelled, require_root):
+        def collect(root, *, cancelled, require_root, on_unreadable_directory):
             scanned.append(root.name)
             if root.name=="a":
                 entered.set()
