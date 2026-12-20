@@ -1757,7 +1757,11 @@ class NovaDesktop(tk.Tk):
             except Exception as error:
                 results.put((token, root, None, None, error))
 
-        threading.Thread(target=enumerate_local, daemon=True, name="NovaGalleryScan").start()
+        try:
+            threading.Thread(target=enumerate_local, daemon=True, name="NovaGalleryScan").start()
+        except RuntimeError as error:
+            # Follow the same completion path as an unreadable folder.
+            results.put((token, root, None, None, error))
         self._gallery_scan_job = self.after(35, self._poll_gallery_scan)
 
     def _poll_gallery_scan(self):
