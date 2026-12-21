@@ -69,12 +69,14 @@ def _gallery_entry_order(name: str) -> tuple:
     return natural_gallery_key(name), name
 
 
-def is_linked_gallery_directory(path: Path) -> bool:
+def is_linked_gallery_directory(path: Path, *, on_metadata_error=None) -> bool:
     """Treat Windows junctions like symlinks to avoid leaving the chosen tree."""
     try:
         return path.is_symlink() or getattr(path, "is_junction", lambda: False)()
     except OSError:
-        # Inaccessible junction metadata must not abort sibling scanning.
+        # Keep scanning siblings, but distinguish a skipped link from an incomplete result.
+        if on_metadata_error is not None:
+            on_metadata_error()
         return True
 
 
@@ -105,8 +107,8 @@ def collect_gallery_images(root: Path, max_images: int = 20_000, *, cancelled=No
         if is_cancelled():
             return []
         # Do not follow junctions/symlinks to unrelated or cyclic directories.
-        dirs[:] = sorted((d for d in dirs if not is_linked_gallery_directory(Path(current) / d)),
-                         key=_gallery_entry_order)
+        dirs[:] = sorted((d for d in dirs if not is_linked_gallery_directory(
+            Path(current) / d, on_metadata_error=on_unreadable_directory)), key=_gallery_entry_order)
         for name in sorted(files, key=_gallery_entry_order):
             if is_cancelled():
                 return []
