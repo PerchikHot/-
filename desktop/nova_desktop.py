@@ -580,6 +580,7 @@ class NovaDesktop(tk.Tk):
         self.gallery_files: list[Path] = []
         self._gallery_keys: dict[Path, str] = {}
         self.gallery_root: Path | None = None
+        self._gallery_requested_root: Path | None = None
         self._gallery_scan_results = SimpleQueue()
         self._gallery_scan_serial = 0
         self._gallery_scan_active = None
@@ -1712,7 +1713,7 @@ class NovaDesktop(tk.Tk):
               self._gallery_scan_active[0] == self._gallery_scan_serial):
             root = self._gallery_scan_active[1]
         else:
-            root = self.gallery_root
+            root = self._gallery_requested_root or self.gallery_root
         if root is None:
             self.gallery_status.config(text="Сначала выбери папку с изображениями")
             return
@@ -1728,6 +1729,7 @@ class NovaDesktop(tk.Tk):
         self.gallery_cancel_button.config(state=tk.NORMAL if waiting else tk.DISABLED)
 
     def _request_gallery_scan(self, root):
+        self._gallery_requested_root = root
         self._gallery_scan_serial += 1
         self._gallery_scan_pending = (self._gallery_scan_serial, root)
         self._gallery_scan_note = "Ищу изображения в фоне…"
@@ -1804,6 +1806,7 @@ class NovaDesktop(tk.Tk):
         self._update_gallery_scan_status()
 
     def _cancel_gallery_scan(self):
+        self._gallery_requested_root = None
         self._gallery_scan_serial += 1
         self._gallery_scan_pending = None
         if self._gallery_scan_active is not None:
