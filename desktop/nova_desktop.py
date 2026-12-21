@@ -1784,7 +1784,7 @@ class NovaDesktop(tk.Tk):
             return
         self._gallery_scan_active = None
         if token == self._gallery_scan_serial:
-            if error is None and incomplete and self.gallery_files and (not files or root == self.gallery_root):
+            if error is None and incomplete and self.gallery_files:
                 self._gallery_scan_note = (
                     "Не все вложенные папки удалось прочитать. Прежняя галерея сохранена.")
             elif error is None:
