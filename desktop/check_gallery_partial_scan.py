@@ -15,9 +15,9 @@ def walk(root,onerror,**kwargs):
     if root.name=="blocked":
         onerror(PermissionError(13,"mock root",str(root)))
         return
-    if root.name=="partial":
+    if root.name in ("partial", "partial_empty"):
         onerror(PermissionError(13,"mock child",str(root/"locked")))
-    yield str(root),[],["open.png"]
+    yield str(root),[],[] if root.name in ("partial_empty", "empty") else ["open.png"]
 scope=dict(Path=Path,os=SimpleNamespace(walk=walk),
            IMAGE_TYPES={".png"},is_linked_gallery_directory=lambda _:False,
            _gallery_entry_order=str,threading=SimpleNamespace(Thread=Thread,Event=threading.Event),
@@ -38,7 +38,7 @@ g.after=lambda ms,fn:jobs.append(fn) or len(jobs)
 g.gallery_scan_status=SimpleNamespace(config=lambda **kw:None)
 g.gallery_cancel_button=SimpleNamespace(config=lambda **kw:None)
 with tempfile.TemporaryDirectory() as work:
-    for mode in ("partial","blocked","recovered"):
+    for mode in ("partial","blocked","partial_empty","recovered","empty"):
         p=Path(work)/mode
         p.mkdir()
         (p/"open.png").write_bytes(b"fixture")
@@ -50,6 +50,12 @@ with tempfile.TemporaryDirectory() as work:
         elif mode=="blocked":
             assert g.gallery_root.name=="partial" and g.gallery_files[0].is_file()
             assert "Прежняя галерея сохранена" in g._gallery_scan_note
+        elif mode=="partial_empty":
+            assert g.gallery_root.name=="partial" and g.gallery_files[0].is_file(), "Partial empty erased previous gallery"
+            assert "Не все вложенные папки" in g._gallery_scan_note
+            assert "Прежняя галерея сохранена" in g._gallery_scan_note
+        elif mode=="empty":
+            assert g.gallery_root==p and not g.gallery_files and g._gallery_scan_note==""
         else:
             assert g.gallery_root==p and g._gallery_scan_note==""
-print("3/3: partial report, root failure preserves previous images, good rescan clears warning")
+print("5/5: partial report, root failure, incomplete empty preserves previous, recovery, truly empty clears")
