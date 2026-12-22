@@ -1859,6 +1859,7 @@ class NovaDesktop(tk.Tk):
         self.gallery_list.delete(0, tk.END)
         # A different filter/folder starts a fresh random shuffle.
         self._seen_random_indices.clear()
+        self._slideshow_found_in_cycle = False
         query = self.gallery_filter.get()
         keys = getattr(self, "_gallery_keys", {})
         def favorite(path):
@@ -1983,6 +1984,8 @@ class NovaDesktop(tk.Tk):
             self.gallery_status.config(text="Нет изображений для слайд-шоу")
             return
         self.slideshow_enabled = True
+        self._seen_random_indices.clear()
+        self._slideshow_found_in_cycle = False
         self.slideshow_button.config(text="■ Стоп")
         self._slideshow_tick()
 
@@ -2006,16 +2009,24 @@ class NovaDesktop(tk.Tk):
             self._slideshow_job = self.after(getattr(self, "slideshow_delay_ms", 5000), self._slideshow_tick)
             return
         # Reuse the no-repeat selector and its file safety checks.
-        self._random_image()
+        count = len(self.visible_gallery_indices)
+        if len(self._seen_random_indices) >= count:
+            self._seen_random_indices.clear()
+            self._slideshow_found_in_cycle = False
+        if self._random_image():
+            self._slideshow_found_in_cycle = True
+        elif len(self._seen_random_indices) >= count and not self._slideshow_found_in_cycle:
+            self._stop_slideshow()
+            return
         self._slideshow_job = self.after(getattr(self, "slideshow_delay_ms", 5000), self._slideshow_tick)
 
-    def _random_image(self):
+    def _random_image(self) -> bool:
         if not self.gallery_files:
             messagebox.showinfo("Галерея", "Сначала выбери папку с изображениями.")
-            return
+            return False
         if not self.visible_gallery_indices:
             self.gallery_status.config(text="Нет изображений по запросу")
-            return
+            return False
         for visible_index in unseen_candidate_indices(
                 len(self.visible_gallery_indices), self._seen_random_indices):
             self._seen_random_indices.add(visible_index)
@@ -2027,9 +2038,10 @@ class NovaDesktop(tk.Tk):
                 self.gallery_status.config(
                     text=f"Без повторов: {len(self._seen_random_indices)} / {len(self.visible_gallery_indices)}"
                 )
-                return
+                return True
         self.gallery_list.selection_clear(0, tk.END)
         self.gallery_status.config(text="Не удалось открыть проверенные изображения — попробуй ещё раз")
+        return False
 
     def _open_image(self, path: Path):
         try:
